@@ -207,7 +207,7 @@ class MainActivity : Activity() {
     private fun header(): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         addView(icon(R.drawable.ic_leafcall), LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(10) })
-        addView(label("Leaf Call Center", 23, bold = true).apply { isAccessibilityHeading = true },
+        addView(label(getString(R.string.app_name), 23, bold = true).apply { isAccessibilityHeading = true },
             LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginEnd = dp(8) })
         addView(action("설정", R.drawable.lucide_settings, click = ::openSettings))
     }
@@ -512,7 +512,7 @@ class MainActivity : Activity() {
         centered.addView(settings, FrameLayout.LayoutParams(width, MATCH, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         settings.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(iconButton(R.drawable.lucide_arrow_left, "콜센터로 돌아가기", ::closeSettings),
+            addView(iconButton(R.drawable.lucide_arrow_left, "대시보드로 돌아가기", ::closeSettings),
                 LinearLayout.LayoutParams(dp(48), dp(48)))
             val title = label("설정", 25, bold = true).apply { isAccessibilityHeading = true }
             addView(title, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(13) })
@@ -521,7 +521,7 @@ class MainActivity : Activity() {
         settingsGroup(settings, "통화", listOf(
             settingRow(R.drawable.lucide_accessibility, "접근성 설정",
                 enabled = CallAccessibilityService.ready, onLabel = "연결됨", click = ::accessibilityInfo),
-            settingRow(R.drawable.lucide_phone_forwarded, "통화 중 콜센터로 복귀",
+            settingRow(R.drawable.lucide_phone_forwarded, "통화 중 봇다이얼로 복귀",
                 enabled = store.grokBotReturnEnabled, click = ::returnSettings),
             settingRow(R.drawable.lucide_sliders_horizontal, "통화 버튼 이름 편집", click = ::chooseProvider),
             settingRow(R.drawable.lucide_clipboard_list, "최근 통화 버튼 진단", click = ::callDiagnostics),
@@ -599,7 +599,7 @@ class MainActivity : Activity() {
 
     private fun inkSettings() {
         AlertDialog.Builder(this).setTitle("전자잉크 설정").setIcon(R.drawable.lucide_book_open)
-            .setMessage("Grok Bot·ChatGPT를 연 뒤 BOOX 제어 센터의 E Ink Center → 앱 최적화에서 글자 굵기, 배경 밝기, 새로 고침 모드를 앱별로 설정하세요. Leaf Call Center는 일반 모드에서 보기 좋게 구성했어요.")
+            .setMessage("Grok Bot·ChatGPT를 연 뒤 BOOX 제어 센터의 E Ink Center → 앱 최적화에서 글자 굵기, 배경 밝기, 새로 고침 모드를 앱별로 설정하세요. 봇다이얼은 일반 모드에서 보기 좋게 구성했어요.")
             .setPositiveButton("닫기", null).show()
     }
 
@@ -614,8 +614,8 @@ class MainActivity : Activity() {
     }
 
     private fun returnSettings() {
-        AlertDialog.Builder(this).setTitle("Grok Bot 통화 중 콜센터로 복귀").setIcon(R.drawable.lucide_phone_forwarded)
-            .setMessage("Grok Bot의 통화 화면을 확인하면 콜센터로 돌아옵니다. Grok Bot이 백그라운드에서 통화를 유지할 수 있는 기기에서 사용하세요.")
+        AlertDialog.Builder(this).setTitle("Grok Bot 통화 중 봇다이얼로 복귀").setIcon(R.drawable.lucide_phone_forwarded)
+            .setMessage("Grok Bot의 통화 화면을 확인하면 봇다이얼로 돌아옵니다. Grok Bot이 백그라운드에서 통화를 유지할 수 있는 기기에서 사용하세요.")
             .setNegativeButton("취소", null)
             .setPositiveButton(if (store.grokBotReturnEnabled) "끄기" else "켜기") { _, _ ->
                 store.grokBotReturnEnabled = !store.grokBotReturnEnabled

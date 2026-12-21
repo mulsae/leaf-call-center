@@ -59,15 +59,15 @@ fi
 keystore="${LEAF_KEYSTORE:-.local/debug.p12}"
 alias="${LEAF_KEY_ALIAS:-leaf-call-center}"
 password="${LEAF_KEY_PASS_FILE:-}"
-output="dist/leaf-call-center-v$version-debug.apk"
+output="dist/bot-dial-v$version-debug.apk"
 if [[ -n "${LEAF_KEYSTORE:-}" ]]; then
     : "${password:?Set LEAF_KEY_PASS_FILE to your keystore password file}"
-    output="dist/leaf-call-center-v$version.apk"
+    output="dist/bot-dial-v$version.apk"
     pass="file:$password"
 else
     if [[ ! -f "$keystore" ]]; then
         (umask 077; keytool -genkeypair -storetype PKCS12 -keystore "$keystore" \
-            -alias "$alias" -storepass android -keypass android -dname 'CN=Leaf Call Center Debug' \
+            -alias "$alias" -storepass android -keypass android -dname 'CN=Bot Dial Debug' \
             -keyalg RSA -keysize 2048 -validity 10000)
     fi
     pass="pass:android"

@@ -31,6 +31,6 @@ jobs:
           KOTLIN_HOME="$RUNNER_TEMP/kotlinc" ./build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: leaf-call-center-debug
-          path: dist/leaf-call-center-v*-debug.apk
+          name: bot-dial-debug
+          path: dist/bot-dial-v*-debug.apk
           if-no-files-found: error
