@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var store: ContactStore
     private lateinit var links: AppLinks
     private lateinit var avatars: BotAvatars
+    private lateinit var shortcuts: BotShortcuts
     private var pickingAvatarFor: String? = null
     private var avatarImporting = false
     private var statusView: TextView? = null
@@ -54,6 +55,7 @@ class MainActivity : Activity() {
         store = ContactStore(this)
         links = AppLinks(this)
         avatars = BotAvatars(applicationContext)
+        shortcuts = BotShortcuts(this, avatars)
         pickingAvatarFor = state?.getString("pickingAvatarFor")
         page = FrameLayout(this).apply { setBackgroundColor(PAPER) }
         setContentView(page)
@@ -73,6 +75,31 @@ class MainActivity : Activity() {
         CallAccessibilityService.cancel()
         CallAccessibilityService.onReadyChanged = ::render
         render()
+        handleEntry()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    private fun handleEntry() {
+        val key = PinnedBotActivity.takePendingKey()
+        if (key != null) {
+            val contact = store.contacts().firstOrNull { it.key == key && it.botId.isNotEmpty() }
+            if (contact == null) toast("삭제한 Grok Bot 연락처예요.") else launch(contact, startCall = true)
+            return
+        }
+        val incoming = intent
+        if (incoming.action != Intent.ACTION_SEND || incoming.type != "text/plain") return
+        setIntent(Intent(Intent.ACTION_MAIN))
+        val id = incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let(SharedBotLink::botId)
+        if (id == null) {
+            toast("공유한 텍스트에서 Grok Bot 링크 하나를 찾을 수 없어요.")
+            return
+        }
+        val existing = store.contacts().firstOrNull { it.botId == id }
+        editBot(existing, sharedId = id)
     }
 
     override fun onPause() {
@@ -260,7 +287,10 @@ class MainActivity : Activity() {
     private fun launch(contact: Contact, startCall: Boolean) {
         CallAccessibilityService.cancel()
         val provider = contact.provider
+        val attempt = if (startCall && provider != Provider.DUET) CallAttempt.begin(contact, end = false) else null
         if (!links.installed(provider)) {
+            attempt?.route = "공식 앱 미설치"
+            attempt?.result = "웹 또는 Play 스토어 열기"
             if (!links.openWeb(provider) && !links.store(provider)) {
                 toast("이 기기에서 브라우저나 Play 스토어를 열 수 없어요.")
             }
@@ -269,11 +299,14 @@ class MainActivity : Activity() {
 
         val routeToBot = startCall && contact.botId.isNotEmpty()
         val opened = links.openNative(contact, routeToBot)
+        attempt?.route = if (routeToBot) "봇 링크" else "공식 앱"
         if (!opened) {
             if (!routeToBot || !links.openNative(contact, routeToBot = false)) {
+                attempt?.result = "공식 앱 실행 실패"
                 toast("공식 앱을 열 수 없어요.")
                 return
             }
+            attempt?.result = "봇 링크 실행 실패 · 앱 목록 열기"
             toast("봇 링크를 열 수 없어요. Grok Bot에서 봇을 선택하세요.")
         }
 
@@ -284,17 +317,24 @@ class MainActivity : Activity() {
                 if (routeToBot) "" else store.rule(provider, "nav", ""),
                 anchor(contact), end = false,
                 grok = grokControls(contact), returnToDashboard = returnToDashboard(provider),
+                attempt = attempt,
             )
+        } else if (opened && attempt != null) {
+            attempt.result = if (startRule(provider).isBlank()) "시작 버튼 이름을 설정해 주세요"
+                else "채팅 상단 이름을 설정해 주세요"
         }
     }
 
     private fun endCall(contact: Contact) {
         CallAccessibilityService.cancel()
+        val attempt = CallAttempt.begin(contact, end = true).apply { route = "공식 앱" }
         if (!links.openNative(contact, routeToBot = false)) {
+            attempt.result = "공식 앱 실행 실패"
             toast("공식 앱을 열 수 없어요.")
             return
         }
         if (!CallAccessibilityService.ready) {
+            attempt.result = "접근성 서비스 연결 필요"
             toast("공식 앱에서 끊기 버튼을 눌러 주세요.")
             return
         }
@@ -302,6 +342,7 @@ class MainActivity : Activity() {
         CallAccessibilityService.request(
             provider.appId, endRule(provider), navigation = "", anchor = "", end = true,
             grok = grokControls(contact), returnToDashboard = returnToDashboard(provider),
+            attempt = attempt,
         )
     }
 
@@ -338,13 +379,16 @@ class MainActivity : Activity() {
         val status = if (CallAccessibilityService.ready) "연결됨" else "꺼짐"
         val autoReturn = if (store.grokBotReturnEnabled) "켜짐" else "꺼짐"
         val choices = arrayOf("접근성 설정 · $status", "통화 버튼 이름 편집", "Grok Bot 연락처 편집",
-            "Grok Bot 통화 중 콜센터로 복귀 · $autoReturn", "전자잉크 설정 안내")
+            "Grok Bot 통화 중 콜센터로 복귀 · $autoReturn", "최근 통화 버튼 진단", "전자잉크 설정 안내")
         AlertDialog.Builder(this).setTitle("설정").setItems(choices) { _, selected ->
             when (selected) {
                 0 -> accessibilityInfo()
                 1 -> chooseProvider()
                 2 -> chooseBot()
                 3 -> returnSettings()
+                4 -> AlertDialog.Builder(this).setTitle("최근 통화 버튼 진단")
+                    .setMessage(CallAttempt.latest?.details() ?: "통화 시작 또는 끊기를 누르면 여기에 결과가 표시돼요.")
+                    .setPositiveButton("닫기", null).show()
                 else -> AlertDialog.Builder(this).setTitle("전자잉크 설정")
                     .setMessage("Grok Bot·ChatGPT를 연 뒤 BOOX 제어 센터의 E Ink Center → 앱 최적화에서 글자 굵기, 배경 밝기, 새로 고침 모드를 앱별로 설정하세요. Leaf Call Center는 일반 모드에서 보기 좋게 구성했어요.")
                     .setPositiveButton("닫기", null).show()
@@ -408,14 +452,18 @@ class MainActivity : Activity() {
     }
 
     private fun manageBot(contact: Contact) {
-        val choices = mutableListOf("이름과 링크 편집", "얼굴 사진 선택")
+        val choices = mutableListOf("이름과 링크 편집", "얼굴 사진 선택", "홈 화면에 추가")
         if (avatars.exists(contact.key)) choices.add("얼굴 사진 제거")
         AlertDialog.Builder(this).setTitle(contact.name).setItems(choices.toTypedArray()) { _, selected ->
             when (selected) {
                 0 -> editBot(contact)
                 1 -> pickAvatar(contact)
-                2 -> {
-                    if (!avatarImporting && avatars.remove(contact.key)) render()
+                2 -> if (!shortcuts.pin(contact)) toast("이 홈 앱에서 바로가기 추가를 지원하는지 확인해 주세요.")
+                3 -> {
+                    if (!avatarImporting && avatars.remove(contact.key)) {
+                        shortcuts.update(contact)
+                        render()
+                    }
                 }
             }
         }.show()
@@ -461,17 +509,22 @@ class MainActivity : Activity() {
             runOnUiThread {
                 avatarImporting = false
                 if (!isDestroyed) {
-                    if (saved) render() else toast("얼굴 사진을 저장할 수 없어요.")
+                    if (saved) {
+                        store.contacts().firstOrNull { it.key == key }?.let(shortcuts::update)
+                        render()
+                    } else {
+                        toast("얼굴 사진을 저장할 수 없어요.")
+                    }
                 }
             }
         }.start()
     }
 
-    private fun editBot(existing: Contact?) {
+    private fun editBot(existing: Contact?, sharedId: String = "") {
         val form = form()
         form.addView(label("공식 Grok Bot에서 봇 이름을 눌러 공유 → 링크 복사로 가져오세요.", 14, MUTED))
         val name = field(form, "표시 이름", existing?.name.orEmpty(), 45)
-        val link = field(form, "봇 ID 또는 공식 봇 링크", existing?.botId.orEmpty(), 512)
+        val link = field(form, "봇 ID 또는 공식 봇 링크", existing?.botId ?: sharedId, 512)
         val anchor = field(form, "공식 채팅 상단 이름 · 자동 시작에 사용", existing?.anchor.orEmpty(), 120)
         form.addView(label("화면 이름을 비워 두면 채팅만 엽니다.", 13, MUTED))
         val builder = AlertDialog.Builder(this)
@@ -484,6 +537,7 @@ class MainActivity : Activity() {
                         if (avatarImporting) return@setPositiveButton
                         store.saveBot(null, existing.key)
                         avatars.remove(existing.key)
+                        shortcuts.disable(existing)
                         render()
                     }.show()
             }
@@ -503,7 +557,9 @@ class MainActivity : Activity() {
                     return@setOnClickListener
                 }
                 val key = existing?.key ?: UUID.randomUUID().toString()
-                store.saveBot(Contact(key, Provider.BOT, displayName, id, anchor.value()), key)
+                val contact = Contact(key, Provider.BOT, displayName, id, anchor.value())
+                store.saveBot(contact, key)
+                shortcuts.update(contact)
                 dialog.dismiss()
                 render()
             }

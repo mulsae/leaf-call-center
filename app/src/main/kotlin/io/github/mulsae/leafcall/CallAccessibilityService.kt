@@ -46,8 +46,13 @@ class CallAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun clearRequest() {
+    private fun clearRequest(reason: String = "검사 중단") {
         val request = pending
+        if (request?.attempt?.result == "화면 확인 중") {
+            request.attempt.result = reason
+        } else if (request?.attempt?.result == "버튼 누름 · 상태 확인 중") {
+            request.attempt.result = "버튼 누름 · 통화 상태 미확인"
+        }
         val watch = request?.watch
         if (watch != null && ((!request.end && GrokCallStatus.call?.phase == GrokCallStatus.Phase.CONNECTING)
                 || (request.end && request.clicked && GrokCallStatus.call?.phase != GrokCallStatus.Phase.ENDED))
@@ -67,7 +72,7 @@ class CallAccessibilityService : AccessibilityService() {
     private fun poll() {
         val request = pending ?: return
         if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) {
-            clearRequest()
+            clearRequest("기기 잠김")
             return
         }
 
@@ -77,9 +82,11 @@ class CallAccessibilityService : AccessibilityService() {
         try {
             if (root != null && inTarget) {
                 request.seenTarget = true
+                request.attempt?.screenSeen = true
                 if (request.clicked) {
                     val watch = checkNotNull(request.watch)
                     if (observe(root, watch, confirmEnd = request.end)) {
+                        request.attempt?.result = if (request.end) "통화 종료 확인" else "통화 연결 확인"
                         clearRequest()
                         if (request.returnToDashboard) showDashboard()
                         return
@@ -94,15 +101,17 @@ class CallAccessibilityService : AccessibilityService() {
                 } else if (tryControl(root, request)) {
                     val watch = request.watch
                     if (watch == null) {
+                        request.attempt?.result = "버튼 누름"
                         clearRequest()
                         return
                     }
                     request.clicked = true
+                    request.attempt?.result = "버튼 누름 · 상태 확인 중"
                     if (!request.end) watched = watch
                     request.deadline = SystemClock.uptimeMillis() + WAIT_MS
                 }
             } else if (request.seenTarget && foreground != null) {
-                clearRequest()
+                clearRequest("다른 화면으로 이동")
                 return
             }
         } finally {
@@ -118,7 +127,7 @@ class CallAccessibilityService : AccessibilityService() {
                 }
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
-            clearRequest()
+            clearRequest("제한 시간 안에 버튼 실행 실패")
         } else {
             handler.postDelayed(pollTask, POLL_MS)
         }
@@ -169,7 +178,8 @@ class CallAccessibilityService : AccessibilityService() {
         } else {
             hasLabel(root, request.anchor, request.appId)
         }
-        if (anchored && clickOnlyMatch(root, request.button, request.appId)) return true
+        if (request.anchor.isNotEmpty()) request.attempt?.anchorMatched = anchored
+        if (anchored && clickOnlyMatch(root, request.button, request.appId, request.attempt)) return true
         if (!request.navigated && request.navigation.isNotEmpty()) {
             request.navigated = clickOnlyMatch(root, request.navigation, request.appId)
         }
@@ -207,19 +217,21 @@ class CallAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun clickOnlyMatch(root: AccessibilityNodeInfo, terms: Set<String>, appId: String) =
-        withUniqueButton(root, terms, appId) { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
-
-    private fun withUniqueButton(
+    private fun clickOnlyMatch(
         root: AccessibilityNodeInfo,
         terms: Set<String>,
         appId: String,
-        action: (AccessibilityNodeInfo) -> Boolean,
+        attempt: CallAttempt? = null,
     ): Boolean {
         if (terms.isEmpty()) return false
         return Scan(terms, appId, findButton = true).use { scan ->
             scan.visit(root)
-            scan.complete && scan.count == 1 && scan.match?.let(action) == true
+            if (attempt != null) {
+                attempt.buttonCount = scan.count
+                attempt.scanComplete = scan.complete
+            }
+            scan.complete && scan.count == 1 &&
+                scan.match?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
         }
     }
 
@@ -275,6 +287,7 @@ class CallAccessibilityService : AccessibilityService() {
         val end: Boolean,
         val watch: Watch?,
         val returnToDashboard: Boolean,
+        val attempt: CallAttempt?,
     ) {
         val button = selectors(button)
         val navigation = selectors(navigation)
@@ -309,16 +322,21 @@ class CallAccessibilityService : AccessibilityService() {
             end: Boolean,
             grok: GrokCallControls? = null,
             returnToDashboard: Boolean = false,
+            attempt: CallAttempt? = null,
         ) {
-            val service = connected ?: return
-            if (button.isBlank()) return
+            val service = connected
+            if (service == null || button.isBlank()) {
+                attempt?.result = if (service == null) "접근성 서비스 연결 필요" else "버튼 이름을 설정해 주세요"
+                return
+            }
             service.clearRequest()
             val watch = grok?.let { service.Watch(appId, it) }
             if (watch != null && !end) {
                 service.stopWatching()
                 GrokCallStatus.connecting(watch.key)
             }
-            service.pending = Request(appId, button, navigation, anchor, end, watch, returnToDashboard)
+            attempt?.result = "화면 확인 중"
+            service.pending = Request(appId, button, navigation, anchor, end, watch, returnToDashboard, attempt)
             service.handler.postDelayed(service.pollTask, POLL_MS)
         }
 
