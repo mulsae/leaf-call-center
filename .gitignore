@@ -1,0 +1,8 @@
+/build/
+/dist/
+/.local/
+/local.properties
+/.idea/
+*.keystore
+*.jks
+.DS_Store

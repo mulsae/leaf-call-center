@@ -1,0 +1,62 @@
+# Leaf Call Center
+
+BOOX Leaf 1세대를 위한 흑백 AI 통화 대시보드. Grok Bot 연락처, ChatGPT Dot, Claude Duet, 일반 ChatGPT·Grok·Claude 음성 대화 바로가기를 한 화면에서 엽니다.
+
+[설치용 APK 받기](https://github.com/mulsae/leaf-call-center/releases) · [GPL v3 라이선스](LICENSE)
+
+## Android 호환성
+
+대시보드는 BOOX Leaf 1세대의 **Android 10(API 29)** 부터 설치할 수 있습니다. 각 서비스에 로그인하고, 사용 중인 계정에서 음성 기능이 활성화되어 있어야 합니다.
+
+| 항목 | Leaf에서 사용하는 방법 |
+| --- | --- |
+| Grok Bot | Play 스토어의 공식 앱을 열거나, 추가한 봇의 채팅을 엽니다. 각 봇을 개별 카드로 추가할 수 있습니다. 공식 앱은 Android에서 개별 봇과 실시간 음성 대화를 지원합니다. |
+| ChatGPT Dot | 최신 ChatGPT 앱에서 Dot 탭이나 사이드바를 엽니다. 처음에는 공식 앱에서 Dot을 설정하세요. 모바일 웹에서는 Dots가 지원되지 않습니다. |
+| Claude Duet | 앱이 설치된 기기에서는 앱을 열고, Leaf에서는 보통 `claude.ai/duet`로 연결됩니다. 확인한 Android 배포본은 Android 12L 이상입니다. 웹에서 사용할 수 있는 기능은 브라우저와 계정에 따라 달라집니다. |
+| 일반 음성 대화 | ChatGPT·Grok·Claude 앱의 음성 모드를 사용합니다. 앱이 없으면 해당 서비스 웹사이트가 열립니다. 웹의 음성 지원 여부는 서비스와 기기에 따라 달라집니다. |
+
+공식 앱은 Leaf의 Play 스토어에서 업데이트할 수 있습니다. BOOX 펌웨어와 계정에 따라 설치 가능한 앱 버전이 다를 수 있습니다.
+
+- [BOOX Leaf 1세대 사양](https://onyxboox.com/files/manuals/BOOX_Leaf_User_Manual_%2820211126%29.pdf#page=126)
+- [Grok Bot Android 앱과 음성 채팅](https://docs.grok.com/grok-bot/mobile) · [봇 딥 링크](https://docs.grok.com/grok-bot/deep-links)
+- [ChatGPT Dot Android 설정](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot) · [ChatGPT Voice](https://help.openai.com/en/articles/20001274-chatgpt-voice)
+- [Claude Duet 공식 안내](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet) · [Duet 배포본의 Android 버전](https://apkcube.com/claude-duet/com.anthropic.aibo) · [일반 Claude 음성 모드](https://support.claude.com/en/articles/11101966-use-voice-mode)
+
+## 설치하고 사용하기
+
+1. Releases의 `leaf-call-center.apk`를 BOOX에 옮겨 파일 관리자에서 설치합니다. Android가 요청하면 파일을 연 앱에 앱 설치를 허용합니다.
+2. Grok Bot에서 봇 이름을 눌러 **공유 → 링크 복사**를 선택합니다. 대시보드의 **봇 추가**에서 표시 이름과 링크 또는 봇 ID를 입력합니다. 추가한 카드를 길게 누르면 편집할 수 있습니다.
+3. 자동으로 통화 버튼을 누르는 기능이 필요하면 **설정 → 접근성 설정**에서 Leaf Call Center 통화 버튼 서비스를 켭니다. 접근성을 끈 상태에서도 바로가기를 사용할 수 있습니다.
+4. Grok Bot 연락처와 Dot에서 자동 시작을 쓰려면 공식 채팅 화면에 표시되는 이름을 등록합니다. Dot은 **설정 → 통화 버튼 이름 편집 → ChatGPT Dot**에서 먼저 누를 탭 이름도 지정할 수 있습니다.
+5. 통화를 마치려면 공식 앱의 끊기 버튼을 사용하거나, 대시보드로 돌아와 **최근에 연 앱 → 끊기**를 누릅니다.
+
+### 자동 통화 버튼
+
+접근성 서비스는 요청을 받은 뒤 최대 9초 동안 해당 앱에서 지정한 접근성 이름이나 뷰 ID를 찾습니다. 시작과 끊기 버튼이 화면에서 정확히 한 번 일치할 때만 누릅니다. 공식 앱의 버튼 이름이 달라지면 설정에서 수정할 수 있습니다. 로그인, 빈 메시지 입력창, 마이크 권한이 먼저 필요한 경우에는 공식 앱에서 완료하세요.
+
+Grok Bot 바로가기는 Android 앱의 `grokbot://app/v1/agent?id=…` 링크로 대화를 엽니다. 이 경로는 공개 API 문서에 없어서 앱 업데이트에 따라 달라질 수 있습니다. 봇 링크로 이동하기 어려우면 기본 Grok Bot 카드에서 봇을 선택할 수 있습니다. Duet 카드는 앱 또는 웹 연결을 제공합니다. [Android 딥 링크 사용 사례](https://www.reddit.com/r/GrokBot/comments/1wz4izz/psa_home_screen_shortcut_to_a_specific_bot_android/)
+
+Leaf Call Center는 음성 권한이나 인터넷 권한을 요청하지 않습니다. 봇 ID, 표시 이름, 버튼 이름을 앱의 로컬 설정에 저장하며 공식 앱의 계정, 음성, 채팅 기록은 해당 서비스가 관리합니다.
+
+## 전자잉크와 래퍼 범위
+
+대시보드는 고대비 흑백, 큰 터치 영역, 정적인 카드로 구성했습니다. 글꼴 배율이 높거나 가로폭이 좁으면 한 열로 표시합니다. Leaf에서 대시보드는 일반 새로 고침 모드를 사용하고, 공식 앱의 가독성은 **E Ink Center → 앱 최적화**에서 글자 굵기, 밝은 배경, 앱별 새로 고침으로 조정할 수 있습니다. [Leaf E Ink Center 설명서](https://onyxboox.com/files/manuals/BOOX_Leaf_User_Manual_%2820211126%29.pdf#page=12) · [BOOX 앱 최적화 도움말](https://booxsupport.zendesk.com/hc/en-us/articles/10701299044372-App-Optimization)
+
+다른 앱의 화면을 포함하는 Android Activity Embedding은 Android 13부터 가능하며, 대상 앱의 허용이 필요합니다. 이 프로젝트는 공식 앱으로 전환하고 웹 연결은 기기의 브라우저에서 처리합니다. 공개 음성 API를 쓰면 전자잉크 전용 통화 화면을 만들 수 있습니다. Dot이나 Grok Bot 계정의 기존 세션을 여는 기능은 해당 제품의 별도 연동이 필요합니다. [Android Activity Embedding](https://developer.android.com/develop/ui/views/layout/activity-embedding)
+
+## 소스에서 빌드
+
+JDK 17, Android SDK Platform 35, Build Tools 35.0.0과 Bash가 필요합니다. 런타임 라이브러리 의존성은 없습니다.
+
+```sh
+sdkmanager "platforms;android-35" "build-tools;35.0.0"
+export ANDROID_SDK_ROOT=/path/to/android-sdk
+./build.sh
+adb install -r dist/leaf-call-center-debug.apk
+```
+
+개인 서명 키를 쓰려면 `LEAF_KEYSTORE`, `LEAF_KEY_PASS_FILE`을 설정하세요. 키의 별칭은 기본 `leaf-call-center`이며 `LEAF_KEY_ALIAS`로 지정할 수 있습니다. 배포 APK를 자체 빌드로 교체하려면 Android의 서명 확인에 따라 기존 설치를 먼저 제거해야 할 수 있습니다. 제거하면 로컬 설정도 삭제됩니다.
+
+## 라이선스
+
+프로젝트 소스와 자체 리소스는 **GPL-3.0-only**로 제공됩니다. 릴리스 태그에 해당 APK의 전체 빌드 소스가 들어 있습니다.
