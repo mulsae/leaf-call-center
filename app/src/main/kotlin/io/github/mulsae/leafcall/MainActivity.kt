@@ -3,13 +3,18 @@ package io.github.mulsae.leafcall
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputFilter
 import android.text.InputType
@@ -24,12 +29,21 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import io.github.mulsae.leafcall.Contact.Provider
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
     private lateinit var store: ContactStore
     private lateinit var links: AppLinks
+    private lateinit var avatars: BotAvatars
+    private var pickingAvatarFor: String? = null
+    private var avatarImporting = false
+    private var statusView: TextView? = null
+    private var hangUpView: View? = null
+    private var displayedCall: String? = null
+    private val timer = Handler(Looper.getMainLooper())
+    private val refreshStatus = Runnable(::updateStatus)
     private lateinit var page: FrameLayout
     private var scroll: ScrollView? = null
     private var twoColumns = false
@@ -39,6 +53,8 @@ class MainActivity : Activity() {
         super.onCreate(state)
         store = ContactStore(this)
         links = AppLinks(this)
+        avatars = BotAvatars(applicationContext)
+        pickingAvatarFor = state?.getString("pickingAvatarFor")
         page = FrameLayout(this).apply { setBackgroundColor(PAPER) }
         setContentView(page)
         if (Build.VERSION.SDK_INT >= 30) {
@@ -61,10 +77,20 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         CallAccessibilityService.onReadyChanged = null
+        timer.removeCallbacks(refreshStatus)
         super.onPause()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("pickingAvatarFor", pickingAvatarFor)
+        super.onSaveInstanceState(outState)
+    }
+
     private fun render() {
+        timer.removeCallbacks(refreshStatus)
+        statusView = null
+        hangUpView = null
+        displayedCall = null
         val previousOffset = scroll?.scrollY ?: 0
         val configuration = resources.configuration
         val width = configuration.screenWidthDp
@@ -107,6 +133,7 @@ class MainActivity : Activity() {
         section(content, "개인 에이전트", assistants)
         section(content, "일반 음성 대화", chats)
         scroller.post { scroller.scrollTo(0, previousOffset) }
+        updateStatus()
     }
 
     private fun header(): View = LinearLayout(this).apply {
@@ -138,12 +165,29 @@ class MainActivity : Activity() {
         setPadding(dp(14), dp(12), dp(14), dp(12))
         addView(label("최근에 연 앱", 13, PAPER))
         gap(1)
-        addView(label(contact.name, 19, PAPER, bold = true))
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            val portrait = portrait(contact.key)
+            if (portrait != null) {
+                addView(portrait, LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(12) })
+            }
+            addView(column().apply {
+                addView(label(contact.name, 19, PAPER, bold = true))
+                if (contact.provider == Provider.BOT) {
+                    displayedCall = contact.key
+                    val status = label("", 15, PAPER).apply { visibility = View.GONE }
+                    statusView = status
+                    addView(status)
+                }
+            }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        })
         gap(7)
         addView(LinearLayout(context).apply {
             addView(action("돌아가기", dark = true) { launch(contact, startCall = false) })
             if (CallAccessibilityService.ready && endRule(contact.provider).isNotBlank()) {
-                addView(action("끊기", dark = true) { endCall(contact) },
+                val hangUp = action("끊기", dark = true) { endCall(contact) }
+                hangUpView = hangUp
+                addView(hangUp,
                     LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
             }
         })
@@ -159,9 +203,10 @@ class MainActivity : Activity() {
             provider == Provider.DOT -> "앱에서 Dot 열기"
             else -> "앱에서 음성 모드 열기"
         }
-        return card(provider.mark, contact.name, detail) { launch(contact, startCall = true) }.apply {
+        val portrait = if (provider == Provider.BOT) portrait(contact.key) else null
+        return card(provider.mark, contact.name, detail, portrait) { launch(contact, startCall = true) }.apply {
             if (contact.botId.isNotEmpty()) {
-                setOnLongClickListener { editBot(contact); true }
+                setOnLongClickListener { manageBot(contact); true }
             }
         }
     }
@@ -174,6 +219,40 @@ class MainActivity : Activity() {
 
     private fun startRule(provider: Provider) = store.rule(provider, "start", provider.start)
     private fun endRule(provider: Provider) = store.rule(provider, "end", provider.end)
+
+    private fun connectedRule() = store.rule(Provider.BOT, "connected", "Voice chat | Connected | 음성 채팅 | 음성 대화 | 통화 중 | 연결됨")
+
+    private fun grokControls(contact: Contact): GrokCallControls? =
+        if (contact.provider == Provider.BOT) {
+            GrokCallControls(contact.key, startRule(Provider.BOT), endRule(Provider.BOT), connectedRule(), anchor(contact))
+        } else null
+
+    private fun updateStatus() {
+        val view = statusView ?: return
+        val call = GrokCallStatus.call?.takeIf { it.key == displayedCall }
+        hangUpView?.visibility = if (call?.phase == GrokCallStatus.Phase.ENDED) View.GONE else View.VISIBLE
+        if (call == null) {
+            view.visibility = View.GONE
+            return
+        }
+
+        val elapsed = call.elapsedSeconds()?.let(::formatElapsed)
+        val description = when (call.phase) {
+            GrokCallStatus.Phase.CONNECTING -> "연결 확인 중"
+            GrokCallStatus.Phase.CONNECTED -> "연결 확인 · 경과 $elapsed"
+            GrokCallStatus.Phase.UNCONFIRMED -> "상태 확인 필요"
+            GrokCallStatus.Phase.ENDED -> if (elapsed == null) "통화 종료" else "통화 종료 · 경과 $elapsed"
+        }
+        if (view.text.toString() != description) view.text = description
+        view.visibility = View.VISIBLE
+        if (call.phase == GrokCallStatus.Phase.CONNECTED) timer.postDelayed(refreshStatus, 5_000L)
+    }
+
+    private fun formatElapsed(seconds: Long): String = if (seconds >= 3_600) {
+        String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3_600, seconds / 60 % 60, seconds % 60)
+    } else {
+        String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
+    }
 
     private fun anchor(contact: Contact): String =
         if (contact.botId.isEmpty()) store.rule(contact.provider, "anchor", "") else contact.anchor
@@ -204,7 +283,7 @@ class MainActivity : Activity() {
                 provider.appId, startRule(provider),
                 if (routeToBot) "" else store.rule(provider, "nav", ""),
                 anchor(contact), end = false,
-                returnWhen = if (returnToDashboard(provider)) endRule(provider) else "",
+                grok = grokControls(contact), returnToDashboard = returnToDashboard(provider),
             )
         }
     }
@@ -222,14 +301,16 @@ class MainActivity : Activity() {
         val provider = contact.provider
         CallAccessibilityService.request(
             provider.appId, endRule(provider), navigation = "", anchor = "", end = true,
-            returnWhen = if (returnToDashboard(provider)) startRule(provider) else "",
+            grok = grokControls(contact), returnToDashboard = returnToDashboard(provider),
         )
     }
 
     private fun returnToDashboard(provider: Provider) =
         provider == Provider.BOT && store.grokBotReturnEnabled
 
-    private fun card(mark: String, name: String, detail: String, click: () -> Unit): View = column().apply {
+    private fun card(
+        mark: String, name: String, detail: String, photo: ImageView? = null, click: () -> Unit,
+    ): View = column().apply {
         minimumHeight = dp(115)
         setPadding(dp(13), dp(10), dp(13), dp(10))
         background = selectable(PAPER, SURFACE, INK, 12)
@@ -237,7 +318,11 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             background = box(PAPER, INK, 1, 7)
         }
-        addView(badge, LinearLayout.LayoutParams(dp(34), dp(31)))
+        if (photo != null) {
+            addView(photo, LinearLayout.LayoutParams(dp(52), dp(52)))
+        } else {
+            addView(badge, LinearLayout.LayoutParams(dp(34), dp(31)))
+        }
         gap(6)
         addView(label(name, 17, bold = true))
         addView(label(detail, 13, MUTED))
@@ -269,7 +354,7 @@ class MainActivity : Activity() {
 
     private fun returnSettings() {
         AlertDialog.Builder(this).setTitle("Grok Bot 통화 중 콜센터로 복귀")
-            .setMessage("통화 시작 버튼을 누른 뒤 끊기 버튼이 나타나면 콜센터 화면으로 돌아옵니다. Grok Bot이 백그라운드에서 통화를 유지할 수 있는 기기에서 사용하세요.")
+            .setMessage("Grok Bot의 통화 화면을 확인하면 콜센터로 돌아옵니다. Grok Bot이 백그라운드에서 통화를 유지할 수 있는 기기에서 사용하세요.")
             .setNegativeButton("취소", null)
             .setPositiveButton(if (store.grokBotReturnEnabled) "끄기" else "켜기") { _, _ ->
                 store.grokBotReturnEnabled = !store.grokBotReturnEnabled
@@ -304,10 +389,13 @@ class MainActivity : Activity() {
             else -> "화면 확인 이름 · 선택"
         }
         val anchor = field(form, anchorLabel, store.rule(provider, "anchor", ""), 120)
+        val connected = if (provider == Provider.BOT) {
+            field(form, "연결 상태 이름", connectedRule(), 400)
+        } else null
         AlertDialog.Builder(this).setTitle("${provider.title} 통화 버튼").setView(wrap(form))
             .setNegativeButton("취소", null)
             .setPositiveButton("저장") { _, _ ->
-                store.saveRules(provider, start.value(), end.value(), nav.value(), anchor.value())
+                store.saveRules(provider, start.value(), end.value(), nav.value(), anchor.value(), connected?.value())
                 render()
             }.show()
     }
@@ -316,7 +404,67 @@ class MainActivity : Activity() {
         val bots = store.contacts().filter { it.botId.isNotEmpty() }
         val names = (bots.map { it.name } + "새 Grok Bot 추가").toTypedArray()
         AlertDialog.Builder(this).setTitle("Grok Bot 연락처")
-            .setItems(names) { _, index -> editBot(bots.getOrNull(index)) }.show()
+            .setItems(names) { _, index -> bots.getOrNull(index)?.let(::manageBot) ?: editBot(null) }.show()
+    }
+
+    private fun manageBot(contact: Contact) {
+        val choices = mutableListOf("이름과 링크 편집", "얼굴 사진 선택")
+        if (avatars.exists(contact.key)) choices.add("얼굴 사진 제거")
+        AlertDialog.Builder(this).setTitle(contact.name).setItems(choices.toTypedArray()) { _, selected ->
+            when (selected) {
+                0 -> editBot(contact)
+                1 -> pickAvatar(contact)
+                2 -> {
+                    if (!avatarImporting && avatars.remove(contact.key)) render()
+                }
+            }
+        }.show()
+    }
+
+    private fun portrait(key: String): ImageView? {
+        val bitmap = avatars.read(key) ?: return null
+        return ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = box(PAPER, INK, 1, 7)
+            clipToOutline = true
+            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setImageBitmap(bitmap)
+        }
+    }
+
+    @Suppress("DEPRECATION") // Framework picker result avoids an extra library on Android 10.
+    private fun pickAvatar(contact: Contact) {
+        if (avatarImporting) return
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+        pickingAvatarFor = contact.key
+        try {
+            startActivityForResult(picker, PICK_AVATAR)
+        } catch (_: ActivityNotFoundException) {
+            pickingAvatarFor = null
+            toast("사진 선택 앱을 열 수 없어요.")
+        }
+    }
+
+    @Deprecated("Framework callback used by the Android 10 document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_AVATAR) return
+        val key = pickingAvatarFor
+        pickingAvatarFor = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || key == null || uri == null || uri.scheme != "content") return
+
+        avatarImporting = true
+        Thread {
+            val saved = avatars.save(key, uri)
+            runOnUiThread {
+                avatarImporting = false
+                if (!isDestroyed) {
+                    if (saved) render() else toast("얼굴 사진을 저장할 수 없어요.")
+                }
+            }
+        }.start()
     }
 
     private fun editBot(existing: Contact?) {
@@ -333,7 +481,9 @@ class MainActivity : Activity() {
             builder.setNeutralButton("삭제") { _, _ ->
                 AlertDialog.Builder(this).setMessage("${existing.name} 바로가기를 삭제할까요?")
                     .setNegativeButton("취소", null).setPositiveButton("삭제") { _, _ ->
+                        if (avatarImporting) return@setPositiveButton
                         store.saveBot(null, existing.key)
+                        avatars.remove(existing.key)
                         render()
                     }.show()
             }
@@ -437,5 +587,6 @@ class MainActivity : Activity() {
         private const val PAPER = Color.WHITE
         private const val MATCH = LinearLayout.LayoutParams.MATCH_PARENT
         private const val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
+        private const val PICK_AVATAR = 110
     }
 }

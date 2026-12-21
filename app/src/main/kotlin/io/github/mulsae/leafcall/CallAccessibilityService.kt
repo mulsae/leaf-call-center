@@ -16,7 +16,9 @@ import java.util.Locale
 class CallAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val pollTask = Runnable(::poll)
+    private val observeTask = Runnable(::observeForegroundCall)
     private var pending: Request? = null
+    private var watched: Watch? = null
 
     override fun onServiceConnected() {
         connected = this
@@ -24,13 +26,19 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Inspection happens on a bounded timer after an explicit tap.
+        val watch = watched ?: return
+        if (pending == null && event?.packageName?.toString() == watch.appId &&
+            !handler.hasCallbacks(observeTask)
+        ) {
+            handler.postDelayed(observeTask, OBSERVE_MS)
+        }
     }
 
     override fun onInterrupt() = clearRequest()
 
     override fun onDestroy() {
         clearRequest()
+        stopWatching()
         if (connected === this) {
             connected = null
             onReadyChanged?.invoke()
@@ -39,8 +47,21 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     private fun clearRequest() {
+        val request = pending
+        val watch = request?.watch
+        if (watch != null && ((!request.end && GrokCallStatus.call?.phase == GrokCallStatus.Phase.CONNECTING)
+                || (request.end && request.clicked && GrokCallStatus.call?.phase != GrokCallStatus.Phase.ENDED))
+        ) {
+            GrokCallStatus.uncertain(watch.key)
+        }
         pending = null
         handler.removeCallbacks(pollTask)
+    }
+
+    private fun stopWatching() {
+        watched?.let { GrokCallStatus.uncertain(it.key) }
+        watched = null
+        handler.removeCallbacks(observeTask)
     }
 
     private fun poll() {
@@ -57,19 +78,27 @@ class CallAccessibilityService : AccessibilityService() {
             if (root != null && inTarget) {
                 request.seenTarget = true
                 if (request.clicked) {
-                    if (withUniqueButton(root, request.returnWhen, request.appId) { true }) {
+                    val watch = checkNotNull(request.watch)
+                    if (observe(root, watch, confirmEnd = request.end)) {
                         clearRequest()
-                        startActivity(Intent(this, MainActivity::class.java).addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
-                        ))
+                        if (request.returnToDashboard) showDashboard()
+                        return
+                    }
+                    if (!request.end && request.returnToDashboard &&
+                        SystemClock.uptimeMillis() >= request.deadline && watch.canReturnWithoutStatus(root)
+                    ) {
+                        clearRequest()
+                        showDashboard()
                         return
                     }
                 } else if (tryControl(root, request)) {
-                    if (request.returnWhen.isEmpty()) {
+                    val watch = request.watch
+                    if (watch == null) {
                         clearRequest()
                         return
                     }
                     request.clicked = true
+                    if (!request.end) watched = watch
                     request.deadline = SystemClock.uptimeMillis() + WAIT_MS
                 }
             } else if (request.seenTarget && foreground != null) {
@@ -95,14 +124,50 @@ class CallAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun observeForegroundCall() {
+        val watch = watched ?: return
+        if (pending != null) return
+        val root = rootInActiveWindow ?: return
+        try {
+            if (root.packageName?.toString() == watch.appId &&
+                (watch.anchor.isEmpty() || hasLabel(root, watch.anchor, watch.appId))
+            ) {
+                observe(root, watch, confirmEnd = false)
+            }
+        } finally {
+            root.recycle()
+        }
+    }
+
+    private fun observe(root: AccessibilityNodeInfo, watch: Watch, confirmEnd: Boolean): Boolean {
+        val hangUpVisible = buttonPresence(root, watch.end, watch.appId)
+        if (hangUpVisible == false && (confirmEnd || GrokCallStatus.call?.startedAt != null) &&
+            (buttonPresence(root, watch.start, watch.appId) == true || hasLabel(root, FINISHED, watch.appId))
+        ) {
+            GrokCallStatus.ended(watch.key)
+            stopWatching()
+            return true
+        }
+        if (!confirmEnd && hangUpVisible == true && !hasLabel(root, DIALING, watch.appId) &&
+            hasLabel(root, watch.connected, watch.appId)
+        ) {
+            GrokCallStatus.connected(watch.key)
+            return true
+        }
+        return false
+    }
+
+    private fun showDashboard() {
+        startActivity(Intent(this, MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+        ))
+    }
+
     private fun tryControl(root: AccessibilityNodeInfo, request: Request): Boolean {
         val anchored = if (request.anchor.isEmpty()) {
             request.navigation.isEmpty() || request.navigated
         } else {
-            Scan(request.anchor, request.appId, findButton = false).use { scan ->
-                scan.visit(root)
-                scan.count > 0
-            }
+            hasLabel(root, request.anchor, request.appId)
         }
         if (anchored && clickOnlyMatch(root, request.button, request.appId)) return true
         if (!request.navigated && request.navigation.isNotEmpty()) {
@@ -111,9 +176,39 @@ class CallAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun clickOnlyMatch(root: AccessibilityNodeInfo, terms: Set<String>, appId: String): Boolean {
-        return withUniqueButton(root, terms, appId) { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+    private inner class Watch(val appId: String, rules: GrokCallControls) {
+        val key = rules.key
+        val start = selectors(rules.start)
+        val end = selectors(rules.end) - start
+        val connected = selectors(rules.connected)
+        val anchor = selectors(rules.anchor)
+
+        fun canReturnWithoutStatus(root: AccessibilityNodeInfo) =
+            buttonPresence(root, end, appId) == true && !hasLabel(root, DIALING, appId)
     }
+
+    private fun hasLabel(root: AccessibilityNodeInfo, terms: Set<String>, appId: String): Boolean {
+        if (terms.isEmpty()) return false
+        return Scan(terms, appId, findButton = false).use { scan ->
+            scan.visit(root)
+            scan.count > 0
+        }
+    }
+
+    private fun buttonPresence(root: AccessibilityNodeInfo, terms: Set<String>, appId: String): Boolean? {
+        if (terms.isEmpty()) return null
+        return Scan(terms, appId, findButton = true).use { scan ->
+            scan.visit(root)
+            when {
+                scan.count > 0 -> true
+                scan.complete -> false
+                else -> null
+            }
+        }
+    }
+
+    private fun clickOnlyMatch(root: AccessibilityNodeInfo, terms: Set<String>, appId: String) =
+        withUniqueButton(root, terms, appId) { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
 
     private fun withUniqueButton(
         root: AccessibilityNodeInfo,
@@ -178,12 +273,12 @@ class CallAccessibilityService : AccessibilityService() {
         navigation: String,
         anchor: String,
         val end: Boolean,
-        returnWhen: String,
+        val watch: Watch?,
+        val returnToDashboard: Boolean,
     ) {
         val button = selectors(button)
         val navigation = selectors(navigation)
         val anchor = selectors(anchor)
-        val returnWhen = selectors(returnWhen) - this.button
         var deadline = SystemClock.uptimeMillis() + WAIT_MS
         var seenTarget = false
         var navigated = false
@@ -193,6 +288,9 @@ class CallAccessibilityService : AccessibilityService() {
     companion object {
         private const val WAIT_MS = 9_000L
         private const val POLL_MS = 300L
+        private const val OBSERVE_MS = 1_500L
+        private val DIALING = selectors("Calling | Calling… | Calling... | Connecting | Connecting… | Connecting... | 통화 연결 중 | 통화 연결 중… | 연결 중 | 연결 중…")
+        private val FINISHED = selectors("Voice chat failed | How was the call? | 음성 채팅에 실패했습니다 | 통화는 어땠나요?")
         private var connected: CallAccessibilityService? = null
         internal var onReadyChanged: (() -> Unit)? = null
 
@@ -204,12 +302,23 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         internal fun request(
-            appId: String, button: String, navigation: String, anchor: String, end: Boolean, returnWhen: String,
+            appId: String,
+            button: String,
+            navigation: String,
+            anchor: String,
+            end: Boolean,
+            grok: GrokCallControls? = null,
+            returnToDashboard: Boolean = false,
         ) {
             val service = connected ?: return
             if (button.isBlank()) return
             service.clearRequest()
-            service.pending = Request(appId, button, navigation, anchor, end, returnWhen)
+            val watch = grok?.let { service.Watch(appId, it) }
+            if (watch != null && !end) {
+                service.stopWatching()
+                GrokCallStatus.connecting(watch.key)
+            }
+            service.pending = Request(appId, button, navigation, anchor, end, watch, returnToDashboard)
             service.handler.postDelayed(service.pollTask, POLL_MS)
         }
 

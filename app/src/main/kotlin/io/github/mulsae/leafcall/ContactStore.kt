@@ -64,13 +64,16 @@ internal class ContactStore(context: Context) {
     fun rule(provider: Contact.Provider, field: String, fallback: String): String =
         prefs.getString(ruleKey(provider, field), fallback) ?: fallback
 
-    fun saveRules(provider: Contact.Provider, start: String, end: String, navigation: String, anchor: String) {
-        prefs.edit()
+    fun saveRules(
+        provider: Contact.Provider, start: String, end: String, navigation: String, anchor: String, connected: String?,
+    ) {
+        val edit = prefs.edit()
             .putString(ruleKey(provider, "start"), start)
             .putString(ruleKey(provider, "end"), end)
             .putString(ruleKey(provider, "nav"), navigation)
             .putString(ruleKey(provider, "anchor"), anchor)
-            .apply()
+        if (connected != null) edit.putString(ruleKey(provider, "connected"), connected)
+        edit.apply()
     }
 
     private fun ruleKey(provider: Contact.Provider, field: String) = "${provider.name}.$field"
