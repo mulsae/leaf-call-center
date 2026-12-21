@@ -24,7 +24,11 @@ jobs:
           packages: 'platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: 'false'
       - name: Build and verify APK
-        run: ./build.sh
+        run: |
+          curl -fsSL --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip -o "$RUNNER_TEMP/kotlin.zip"
+          printf '%s  %s\n' '0352c0a45bd22f80f6b26e485cd04da8047baa5de54865281fb9f89a4a7bcf2a' "$RUNNER_TEMP/kotlin.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP"
+          KOTLIN_HOME="$RUNNER_TEMP/kotlinc" ./build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: leaf-call-center-debug

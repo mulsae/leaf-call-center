@@ -25,7 +25,7 @@ BOOX Leaf 1세대를 위한 흑백 AI 통화 대시보드. Grok Bot 연락처, C
 ## 설치하고 사용하기
 
 1. Releases의 `leaf-call-center.apk`를 BOOX에 옮겨 파일 관리자에서 설치합니다. Android가 요청하면 파일을 연 앱에 앱 설치를 허용합니다.
-2. Grok Bot에서 봇 이름을 눌러 **공유 → 링크 복사**를 선택합니다. 대시보드의 **봇 추가**에서 표시 이름과 링크 또는 봇 ID를 입력합니다. 추가한 카드를 길게 누르면 편집할 수 있습니다.
+2. Grok Bot에서 봇 이름을 눌러 **공유 → 링크 복사**를 선택합니다. 대시보드의 **봇 추가**에서 표시 이름과 복사한 링크를 붙여넣으면 앱이 링크에서 ID를 읽어 저장합니다. ID를 알고 있으면 바로 입력해도 됩니다. 추가한 카드를 길게 누르면 편집할 수 있습니다.
 3. 자동으로 통화 버튼을 누르는 기능이 필요하면 **설정 → 접근성 설정**에서 Leaf Call Center 통화 버튼 서비스를 켭니다. 접근성을 끈 상태에서도 바로가기를 사용할 수 있습니다.
 4. Grok Bot 연락처와 Dot에서 자동 시작을 쓰려면 공식 채팅 화면에 표시되는 이름을 등록합니다. Dot은 **설정 → 통화 버튼 이름 편집 → ChatGPT Dot**에서 먼저 누를 탭 이름도 지정할 수 있습니다.
 5. 통화를 마치려면 공식 앱의 끊기 버튼을 사용하거나, 대시보드로 돌아와 **최근에 연 앱 → 끊기**를 누릅니다.
@@ -33,6 +33,8 @@ BOOX Leaf 1세대를 위한 흑백 AI 통화 대시보드. Grok Bot 연락처, C
 ### 자동 통화 버튼
 
 접근성 서비스는 요청을 받은 뒤 최대 9초 동안 해당 앱에서 지정한 접근성 이름이나 뷰 ID를 찾습니다. 시작과 끊기 버튼이 화면에서 정확히 한 번 일치할 때만 누릅니다. 공식 앱의 버튼 이름이 달라지면 설정에서 수정할 수 있습니다. 로그인, 빈 메시지 입력창, 마이크 권한이 먼저 필요한 경우에는 공식 앱에서 완료하세요.
+
+**설정 → Grok Bot 통화 중 콜센터로 복귀**를 켜면, Grok Bot 화면에서 시작 버튼을 누르고 끊기 버튼이 나타난 것을 확인한 뒤 대시보드로 돌아옵니다. 종료 뒤 시작 버튼이 다시 보이면 같은 방식으로 복귀합니다. 이 설정은 기본으로 꺼져 있습니다. 콜센터 화면에서 통화를 계속하려면 Grok Bot과 기기가 백그라운드 음성 통화를 유지해야 합니다.
 
 Grok Bot 바로가기는 Android 앱의 `grokbot://app/v1/agent?id=…` 링크로 대화를 엽니다. 이 경로는 공개 API 문서에 없어서 앱 업데이트에 따라 달라질 수 있습니다. 봇 링크로 이동하기 어려우면 기본 Grok Bot 카드에서 봇을 선택할 수 있습니다. Duet 카드는 앱 또는 웹 연결을 제공합니다. [Android 딥 링크 사용 사례](https://www.reddit.com/r/GrokBot/comments/1wz4izz/psa_home_screen_shortcut_to_a_specific_bot_android/)
 
@@ -46,11 +48,12 @@ Leaf Call Center는 음성 권한이나 인터넷 권한을 요청하지 않습�
 
 ## 소스에서 빌드
 
-JDK 17, Android SDK Platform 35, Build Tools 35.0.0과 Bash가 필요합니다. 런타임 라이브러리 의존성은 없습니다.
+앱 소스는 Kotlin입니다. JDK 17, [Kotlin 2.0.21 컴파일러](https://github.com/JetBrains/kotlin/releases/tag/v2.0.21), Android SDK Platform 35, Build Tools 35.0.0과 Bash가 필요합니다.
 
 ```sh
 sdkmanager "platforms;android-35" "build-tools;35.0.0"
 export ANDROID_SDK_ROOT=/path/to/android-sdk
+export KOTLIN_HOME=/path/to/kotlinc
 ./build.sh
 adb install -r dist/leaf-call-center-debug.apk
 ```
@@ -59,4 +62,4 @@ adb install -r dist/leaf-call-center-debug.apk
 
 ## 라이선스
 
-프로젝트 소스와 자체 리소스는 **GPL-3.0-only**로 제공됩니다. 릴리스 태그에 해당 APK의 전체 빌드 소스가 들어 있습니다.
+프로젝트 소스와 자체 리소스는 **GPL-3.0-only**로 제공됩니다. 릴리스 태그에 해당 APK의 전체 빌드 소스가 들어 있습니다. APK에 포함되는 [Kotlin 표준 라이브러리](https://github.com/JetBrains/kotlin/tree/v2.0.21/libraries/stdlib)는 Apache 2.0으로 제공되며 라이선스와 고지는 APK의 `META-INF`에 있습니다.

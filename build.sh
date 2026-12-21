@@ -5,11 +5,19 @@ cd "$(dirname "$0")"
 
 sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 : "${sdk:?Set ANDROID_SDK_ROOT to your Android SDK directory}"
+: "${KOTLIN_HOME:?Set KOTLIN_HOME to the extracted Kotlin 2.0.21 compiler directory}"
 tools="${LEAF_BUILD_TOOLS:-$sdk/build-tools/35.0.0}"
 platform="$sdk/platforms/android-35/android.jar"
+kotlin_stdlib="$KOTLIN_HOME/lib/kotlin-stdlib.jar"
 for file in "$tools/aapt2" "$tools/d8" "$tools/zipalign" "$tools/apksigner" "$platform"; do
     if [[ ! -e "$file" ]]; then
         printf 'Missing %s. Install Android Platform 35 and Build Tools 35.0.0.\n' "$file" >&2
+        exit 1
+    fi
+done
+for file in "$KOTLIN_HOME/bin/kotlinc" "$kotlin_stdlib" "$KOTLIN_HOME/license/LICENSE.txt" "$KOTLIN_HOME/license/NOTICE.txt"; do
+    if [[ ! -f "$file" ]]; then
+        printf 'Missing %s. Set KOTLIN_HOME to the standalone Kotlin compiler.\n' "$file" >&2
         exit 1
     fi
 done
@@ -29,11 +37,17 @@ mkdir -p "$work/gen" "$work/classes" "$work/dex"
 sources=()
 while IFS= read -r -d '' file; do
     sources+=("$file")
-done < <(find app/src/main/java "$work/gen" -name '*.java' -print0)
+done < <(find "$work/gen" -name '*.java' -print0)
 javac --release 8 -encoding UTF-8 -Xlint:all -classpath "$platform" -d "$work/classes" "${sources[@]}"
+"$KOTLIN_HOME/bin/kotlinc" app/src/main/kotlin -jvm-target 1.8 \
+    -classpath "$platform:$work/classes" -d "$work/classes"
 jar cf "$work/classes.jar" -C "$work/classes" .
-"$tools/d8" --lib "$platform" --min-api 29 --output "$work/dex" "$work/classes.jar"
+"$tools/d8" --release --lib "$platform" --min-api 29 --output "$work/dex" "$work/classes.jar" "$kotlin_stdlib"
 zip -q -j "$work/unsigned.apk" "$work/dex/classes.dex"
+mkdir -p "$work/licenses/META-INF"
+cp "$KOTLIN_HOME/license/LICENSE.txt" "$work/licenses/META-INF/KOTLIN-LICENSE.txt"
+cp "$KOTLIN_HOME/license/NOTICE.txt" "$work/licenses/META-INF/KOTLIN-NOTICE.txt"
+(cd "$work/licenses" && zip -q "$work/unsigned.apk" META-INF/KOTLIN-LICENSE.txt META-INF/KOTLIN-NOTICE.txt)
 "$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 
 keystore="${LEAF_KEYSTORE:-.local/debug.p12}"
