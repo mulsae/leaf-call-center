@@ -438,36 +438,31 @@ class MainActivity : Activity() {
     private fun card(
         symbol: Int, name: String, detail: String, detailIcon: Int? = null, photo: Bitmap? = null,
         edit: (() -> Unit)? = null, click: () -> Unit,
-    ): View = FrameLayout(this).apply {
-        val body = column().apply {
-            minimumHeight = dp(126)
-            setPadding(dp(12), dp(11), dp(12), dp(11))
-            background = selectable(PAPER, SURFACE, INK, 12)
-            val size = if (edit != null) 52 else 43
-            addView(avatarMark(symbol, photo), LinearLayout.LayoutParams(dp(size), dp(size)))
-            gap(7)
-            addView(label(name, 17, bold = true).apply {
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            addView(label(detail, 13, MUTED).apply {
-                if (detailIcon != null) withIcon(detailIcon, MUTED, size = 15)
-            })
-            contentDescription = "$name, $detail"
-            isFocusable = true
-            setOnClickListener { click() }
-            if (edit != null) setOnLongClickListener { edit(); true }
-            for (index in 0 until childCount) {
-                getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    ): View = column().apply {
+        minimumHeight = dp(126)
+        setPadding(dp(12), dp(11), dp(12), dp(11))
+        background = selectable(PAPER, SURFACE, INK, 12)
+        val size = if (edit != null) 52 else 43
+        addView(avatarMark(symbol, photo), LinearLayout.LayoutParams(dp(size), dp(size)))
+        gap(7)
+        addView(label(name, 17, bold = true).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        addView(label(detail, 13, MUTED).apply {
+            if (detailIcon != null) withIcon(detailIcon, MUTED, size = 15)
+        })
+        contentDescription = "$name, $detail"
+        isFocusable = true
+        setOnClickListener { click() }
+        if (edit != null) {
+            setOnLongClickListener {
+                edit()
+                true
             }
         }
-        addView(body, FrameLayout.LayoutParams(MATCH, MATCH))
-        if (edit != null) {
-            val button = iconButton(R.drawable.lucide_pencil, "$name 편집", edit)
-            addView(button, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(11)
-                marginEnd = dp(11)
-            })
+        for (index in 0 until childCount) {
+            getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
     }
 
