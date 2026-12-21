@@ -17,8 +17,14 @@ internal object GrokCallStatus {
         }
     }
 
+    var onChanged: (() -> Unit)? = null
+
     var call: Call? = null
-        private set
+        private set(value) {
+            if (field == value) return
+            field = value
+            onChanged?.invoke()
+        }
 
     fun connecting(key: String) {
         call = Call(key, Phase.CONNECTING)

@@ -91,6 +91,7 @@ class MainActivity : Activity() {
         super.onResume()
         CallAccessibilityService.cancel()
         CallAccessibilityService.onReadyChanged = ::render
+        GrokCallStatus.onChanged = ::updateStatus
         render()
         handleEntry()
     }
@@ -123,6 +124,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         CallAccessibilityService.onReadyChanged = null
+        GrokCallStatus.onChanged = null
         timer.removeCallbacks(refreshStatus)
         super.onPause()
     }
@@ -270,8 +272,10 @@ class MainActivity : Activity() {
             addView(action("돌아가기", R.drawable.lucide_external_link, foreground = PAPER, surface = INK) {
                 launch(contact, startCall = false)
             })
-            if (CallAccessibilityService.ready && endRule(contact.provider).isNotBlank()) {
-                val hangUp = action("끊기", R.drawable.lucide_phone_off) { endCall(contact) }
+            if (contact.provider == Provider.BOT && CallAccessibilityService.ready && endRule(contact.provider).isNotBlank()) {
+                val hangUp = action("끊기", R.drawable.lucide_phone_off) { endCall(contact) }.apply {
+                    visibility = View.GONE
+                }
                 hangUpView = hangUp
                 addView(hangUp,
                     LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
@@ -326,6 +330,7 @@ class MainActivity : Activity() {
 
     private fun updateStatus() {
         val view = statusView ?: return
+        timer.removeCallbacks(refreshStatus)
         val call = GrokCallStatus.call?.takeIf { it.key == displayedCall }
         val title = if (call == null) "최근에 연 앱" else "통화 상태"
         recentTitle?.let {
@@ -334,7 +339,7 @@ class MainActivity : Activity() {
                 it.withIcon(if (call == null) R.drawable.lucide_history else R.drawable.lucide_phone, PAPER, size = 17)
             }
         }
-        hangUpView?.visibility = if (call?.phase == GrokCallStatus.Phase.ENDED) View.GONE else View.VISIBLE
+        hangUpView?.visibility = if (call?.phase == GrokCallStatus.Phase.CONNECTED) View.VISIBLE else View.GONE
         if (call == null) {
             view.visibility = View.GONE
             elapsedView?.visibility = View.GONE
