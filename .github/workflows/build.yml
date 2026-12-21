@@ -32,4 +32,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: leaf-call-center-debug
-          path: dist/leaf-call-center-debug.apk
+          path: dist/leaf-call-center-v*-debug.apk
+          if-no-files-found: error

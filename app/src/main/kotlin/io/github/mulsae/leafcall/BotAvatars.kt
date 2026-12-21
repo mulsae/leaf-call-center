@@ -16,23 +16,22 @@ internal class BotAvatars(private val context: Context) {
 
     fun read(key: String): Bitmap? {
         val file = file(key) ?: return null
-        return if (file.isFile) BitmapFactory.decodeFile(file.path) else null
+        return if (file.isFile) BitmapFactory.decodeFile(file.path)?.let(::square) else null
     }
-
-    fun exists(key: String): Boolean = file(key)?.isFile == true
 
     fun save(key: String, uri: Uri): Boolean {
         val file = file(key) ?: return false
         return try {
-            val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, image, _ ->
+            val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, image, _ ->
                 val size = image.size
-                val scale = minOf(1.0, MAX_EDGE.toDouble() / maxOf(size.width, size.height))
+                val scale = minOf(1.0, MAX_DECODE_EDGE.toDouble() / maxOf(size.width, size.height))
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 decoder.setTargetSize(
                     (size.width * scale).roundToInt().coerceAtLeast(1),
                     (size.height * scale).roundToInt().coerceAtLeast(1),
                 )
             }
+            val bitmap = square(decoded)
             try {
                 directory.mkdirs()
                 val atomic = AtomicFile(file)
@@ -54,6 +53,8 @@ internal class BotAvatars(private val context: Context) {
             false
         } catch (_: SecurityException) {
             false
+        } catch (_: IllegalArgumentException) {
+            false
         }
     }
 
@@ -62,11 +63,22 @@ internal class BotAvatars(private val context: Context) {
         return !file.exists() || file.delete()
     }
 
+    private fun square(bitmap: Bitmap): Bitmap {
+        val edge = minOf(bitmap.width, bitmap.height)
+        val cropped = Bitmap.createBitmap(bitmap, (bitmap.width - edge) / 2, (bitmap.height - edge) / 2, edge, edge)
+        if (cropped !== bitmap) bitmap.recycle()
+        if (edge <= MAX_EDGE) return cropped
+        val scaled = Bitmap.createScaledBitmap(cropped, MAX_EDGE, MAX_EDGE, true)
+        cropped.recycle()
+        return scaled
+    }
+
     private fun file(key: String): File? =
         if (fileKey.matches(key)) File(directory, "$key.png") else null
 
     companion object {
         private val fileKey = Regex("[A-Za-z0-9_-]{1,128}")
         private const val MAX_EDGE = 256
+        private const val MAX_DECODE_EDGE = 512
     }
 }

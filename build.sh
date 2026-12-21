@@ -9,7 +9,7 @@ sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 tools="${LEAF_BUILD_TOOLS:-$sdk/build-tools/35.0.0}"
 platform="$sdk/platforms/android-35/android.jar"
 kotlin_stdlib="$KOTLIN_HOME/lib/kotlin-stdlib.jar"
-for file in "$tools/aapt2" "$tools/d8" "$tools/zipalign" "$tools/apksigner" "$platform"; do
+for file in "$tools/aapt" "$tools/aapt2" "$tools/d8" "$tools/zipalign" "$tools/apksigner" "$platform"; do
     if [[ ! -e "$file" ]]; then
         printf 'Missing %s. Install Android Platform 35 and Build Tools 35.0.0.\n' "$file" >&2
         exit 1
@@ -49,14 +49,19 @@ cp "$KOTLIN_HOME/license/LICENSE.txt" "$work/licenses/META-INF/KOTLIN-LICENSE.tx
 cp "$KOTLIN_HOME/license/NOTICE.txt" "$work/licenses/META-INF/KOTLIN-NOTICE.txt"
 (cd "$work/licenses" && zip -q "$work/unsigned.apk" META-INF/KOTLIN-LICENSE.txt META-INF/KOTLIN-NOTICE.txt)
 "$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
+version="$("$tools/aapt" dump badging "$work/aligned.apk" | sed -nE "s/^package:.* versionName='([^']+)'.*/\1/p")"
+if [[ ! "$version" =~ ^[0-9][A-Za-z0-9._-]*$ ]]; then
+    printf 'APK has an invalid versionName.\n' >&2
+    exit 1
+fi
 
 keystore="${LEAF_KEYSTORE:-.local/debug.p12}"
 alias="${LEAF_KEY_ALIAS:-leaf-call-center}"
 password="${LEAF_KEY_PASS_FILE:-}"
-output="dist/leaf-call-center-debug.apk"
+output="dist/leaf-call-center-v$version-debug.apk"
 if [[ -n "${LEAF_KEYSTORE:-}" ]]; then
     : "${password:?Set LEAF_KEY_PASS_FILE to your keystore password file}"
-    output="dist/leaf-call-center.apk"
+    output="dist/leaf-call-center-v$version.apk"
     pass="file:$password"
 else
     if [[ ! -f "$keystore" ]]; then
