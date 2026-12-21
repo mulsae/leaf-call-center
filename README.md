@@ -24,12 +24,12 @@ BOOX Leaf 1세대를 위한 흑백 AI 통화 대시보드. Grok Bot 연락처, C
 
 ## 설치하고 사용하기
 
-1. Releases의 버전이 적힌 APK(예: `leaf-call-center-v0.5.0.apk`)를 BOOX에 옮겨 파일 관리자에서 설치합니다. 설치한 버전은 앱의 **설정** 맨 아래에서 확인할 수 있습니다. Android가 요청하면 파일을 연 앱에 앱 설치를 허용합니다.
+1. Releases의 버전이 적힌 APK(예: `leaf-call-center-v0.6.0.apk`)를 BOOX에 옮겨 파일 관리자에서 설치합니다. 설치한 버전은 앱의 **설정** 맨 아래에서 확인할 수 있습니다. Android가 요청하면 파일을 연 앱에 앱 설치를 허용합니다.
 2. Grok Bot의 Android 공유 메뉴에서 **Leaf에 Grok Bot 추가**를 선택하면, 링크에서 읽은 봇 ID가 입력된 등록 화면이 열립니다. **공유 → 링크 복사**가 보이는 경우 대시보드의 **봇 추가**에 붙여넣거나 ID를 직접 입력해도 됩니다. 카드 표시 이름을 입력하고 저장하세요.
 3. 자동으로 통화 버튼을 누르는 기능이 필요하면 **설정 → 접근성 설정**에서 Leaf Call Center 통화 버튼 서비스를 켭니다. 접근성을 끈 상태에서도 바로가기를 사용할 수 있습니다.
 4. Grok Bot 연락처와 Dot에서 자동 시작을 쓰려면 공식 채팅 화면에 표시되는 이름을 등록합니다. Dot은 **설정 → 통화 버튼 이름 편집 → ChatGPT Dot**에서 먼저 누를 탭 이름도 지정할 수 있습니다.
 5. 통화를 마치려면 공식 앱의 끊기 버튼을 사용하거나, 대시보드로 돌아와 **최근에 연 앱 → 끊기**를 누릅니다.
-6. 카드의 **편집 → 얼굴 사진**에서 현재 얼굴을 미리 보고 기기의 사진을 고를 수 있습니다. 새 봇을 등록할 때는 **저장 후 사진 선택**을 누르면 파일 선택이 바로 열립니다. Grok Bot에 올렸던 이미지가 파일로 있다면 같은 사진을 선택할 수 있습니다.
+6. 카드의 **연필 아이콘 → 얼굴 사진**에서 현재 얼굴을 미리 보고 기기의 사진을 고를 수 있습니다. 새 봇을 등록할 때는 **저장 후 사진 선택**을 누르면 파일 선택이 바로 열립니다. Grok Bot에 올렸던 이미지가 파일로 있다면 같은 사진을 선택할 수 있습니다.
 7. 같은 메뉴의 **홈 화면에 추가**를 누르면, 바로가기 추가를 지원하는 Android 홈 앱에서 봇 카드를 별도 아이콘으로 고정할 수 있습니다. 아이콘을 탭하면 콜센터의 해당 봇 카드를 누른 것과 같은 동작을 합니다.
 
 ### 자동 통화 버튼
@@ -61,7 +61,7 @@ sdkmanager "platforms;android-35" "build-tools;35.0.0"
 export ANDROID_SDK_ROOT=/path/to/android-sdk
 export KOTLIN_HOME=/path/to/kotlinc
 ./build.sh
-adb install -r dist/leaf-call-center-v0.5.0-debug.apk
+adb install -r dist/leaf-call-center-v0.6.0-debug.apk
 ```
 
 개인 서명 키를 쓰려면 `LEAF_KEYSTORE`, `LEAF_KEY_PASS_FILE`을 설정하세요. 키의 별칭은 기본 `leaf-call-center`이며 `LEAF_KEY_ALIAS`로 지정할 수 있습니다. 배포 APK를 자체 빌드로 교체하려면 Android의 서명 확인에 따라 기존 설치를 먼저 제거해야 할 수 있습니다. 제거하면 로컬 설정도 삭제됩니다.
@@ -69,3 +69,5 @@ adb install -r dist/leaf-call-center-v0.5.0-debug.apk
 ## 라이선스
 
 프로젝트 소스와 자체 리소스는 **GPL-3.0-only**로 제공됩니다. 릴리스 태그에 해당 APK의 전체 빌드 소스가 들어 있습니다. APK에 포함되는 [Kotlin 표준 라이브러리](https://github.com/JetBrains/kotlin/tree/v2.0.21/libraries/stdlib)는 Apache 2.0으로 제공되며 라이선스와 고지는 APK의 `META-INF`에 있습니다.
+
+Android 벡터 리소스로 변환한 Lucide 0.525.0 아이콘의 ISC·MIT 라이선스는 저장소와 APK에 포함되어 있습니다. [Lucide 라이선스 원문](licenses/LUCIDE-LICENSE.txt)

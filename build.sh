@@ -47,7 +47,8 @@ zip -q -j "$work/unsigned.apk" "$work/dex/classes.dex"
 mkdir -p "$work/licenses/META-INF"
 cp "$KOTLIN_HOME/license/LICENSE.txt" "$work/licenses/META-INF/KOTLIN-LICENSE.txt"
 cp "$KOTLIN_HOME/license/NOTICE.txt" "$work/licenses/META-INF/KOTLIN-NOTICE.txt"
-(cd "$work/licenses" && zip -q "$work/unsigned.apk" META-INF/KOTLIN-LICENSE.txt META-INF/KOTLIN-NOTICE.txt)
+cp licenses/LUCIDE-LICENSE.txt "$work/licenses/META-INF/LUCIDE-LICENSE.txt"
+(cd "$work/licenses" && zip -q "$work/unsigned.apk" META-INF/{KOTLIN-LICENSE,KOTLIN-NOTICE,LUCIDE-LICENSE}.txt)
 "$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 version="$("$tools/aapt" dump badging "$work/aligned.apk" | sed -nE "s/^package:.* versionName='([^']+)'.*/\1/p")"
 if [[ ! "$version" =~ ^[0-9][A-Za-z0-9._-]*$ ]]; then

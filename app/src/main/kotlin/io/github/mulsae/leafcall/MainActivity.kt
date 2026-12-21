@@ -28,6 +28,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -195,7 +196,7 @@ class MainActivity : Activity() {
                 else -> chats.add(contactCard(contact))
             }
         }
-        bots.add(card("+", "봇 추가", "내 Grok Bot 연결") { editBot(null) })
+        bots.add(card(R.drawable.lucide_plus, "봇 추가", "내 Grok Bot 연결") { editBot(null) })
         section(content, "Grok Bot", bots)
         section(content, "개인 에이전트", assistants)
         section(content, "일반 음성 대화", chats)
@@ -205,16 +206,20 @@ class MainActivity : Activity() {
 
     private fun header(): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        val icon = ImageView(context).apply { setImageResource(R.drawable.ic_leafcall) }
-        addView(icon, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(9) })
+        addView(icon(R.drawable.ic_leafcall), LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(10) })
         addView(label("Leaf Call Center", 23, bold = true).apply { isAccessibilityHeading = true },
-            LinearLayout.LayoutParams(0, WRAP, 1f))
-        addView(action("설정", click = ::openSettings))
+            LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginEnd = dp(8) })
+        addView(action("설정", R.drawable.lucide_settings, click = ::openSettings))
     }
 
     private fun section(parent: LinearLayout, title: String, items: List<View>) {
         parent.gap(22)
-        parent.addView(label(title, 18, bold = true).apply { isAccessibilityHeading = true })
+        parent.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label(title, 18, bold = true).apply { isAccessibilityHeading = true })
+            addView(View(context).apply { setBackgroundColor(DIVIDER) },
+                LinearLayout.LayoutParams(0, dp(1), 1f).apply { marginStart = dp(11) })
+        })
         for (cards in items.chunked(if (twoColumns) 2 else 1)) {
             parent.gap(8)
             parent.addView(LinearLayout(this).apply {
@@ -230,7 +235,10 @@ class MainActivity : Activity() {
     private fun recentPanel(contact: Contact): View = column().apply {
         background = box(INK, INK, 0, 14)
         setPadding(dp(14), dp(12), dp(14), dp(12))
-        val sectionLabel = label("최근에 연 앱", 13, PAPER)
+        val sectionLabel = label("최근에 연 앱", 14, PAPER, bold = true).apply {
+            withIcon(R.drawable.lucide_history, PAPER, size = 17)
+            isAccessibilityHeading = true
+        }
         recentTitle = sectionLabel
         addView(sectionLabel)
         gap(8)
@@ -250,6 +258,7 @@ class MainActivity : Activity() {
                     val elapsed = label("", 27, PAPER, bold = true).apply {
                         visibility = View.GONE
                         setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                        withIcon(R.drawable.lucide_clock, PAPER, size = 20)
                     }
                     elapsedView = elapsed
                     addView(elapsed)
@@ -258,13 +267,11 @@ class MainActivity : Activity() {
         })
         gap(10)
         addView(LinearLayout(context).apply {
-            addView(action("돌아가기", dark = true) { launch(contact, startCall = false) })
+            addView(action("돌아가기", R.drawable.lucide_external_link, foreground = PAPER, surface = INK) {
+                launch(contact, startCall = false)
+            })
             if (CallAccessibilityService.ready && endRule(contact.provider).isNotBlank()) {
-                val hangUp = action("끊기", dark = true) { endCall(contact) }.apply {
-                    setTextColor(INK)
-                    minWidth = dp(72)
-                    background = selectable(PAPER, DIVIDER, PAPER, 8)
-                }
+                val hangUp = action("끊기", R.drawable.lucide_phone_off) { endCall(contact) }
                 hangUpView = hangUp
                 addView(hangUp,
                     LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
@@ -274,17 +281,31 @@ class MainActivity : Activity() {
 
     private fun contactCard(contact: Contact): View {
         val provider = contact.provider
-        val detail = when {
-            !links.installed(provider) -> if (provider.web.isEmpty()) "Play 스토어" else "웹에서 열기"
-            provider == Provider.DUET -> "Duet 열기"
-            canStart(contact) && CallAccessibilityService.ready -> "통화 시작"
-            provider == Provider.BOT -> if (contact.botId.isEmpty()) "봇 목록 열기" else "봇 채팅 열기"
-            provider == Provider.DOT -> "앱에서 Dot 열기"
-            else -> "앱에서 음성 모드 열기"
+        val installed = links.installed(provider)
+        val (detail, detailIcon) = when {
+            !installed && provider.web.isEmpty() -> "Play 스토어" to R.drawable.lucide_download
+            !installed -> "웹에서 열기" to R.drawable.lucide_external_link
+            provider == Provider.DUET -> "Duet 열기" to R.drawable.lucide_external_link
+            canStart(contact) && CallAccessibilityService.ready -> "통화 시작" to R.drawable.lucide_phone
+            provider == Provider.BOT && contact.botId.isEmpty() -> "봇 목록 열기" to R.drawable.lucide_external_link
+            provider == Provider.BOT -> "봇 채팅 열기" to R.drawable.lucide_message_circle
+            provider == Provider.DOT -> "앱에서 Dot 열기" to R.drawable.lucide_external_link
+            else -> "앱에서 음성 모드 열기" to R.drawable.lucide_mic
         }
         val edit: (() -> Unit)? = if (contact.botId.isNotEmpty()) ({ manageBot(contact) }) else null
         val face = if (provider == Provider.BOT) avatars.read(contact.key) else null
-        return card(provider.mark, contact.name, detail, face, edit) { launch(contact, startCall = true) }
+        return card(providerIcon(provider), contact.name, detail, detailIcon, face, edit) {
+            launch(contact, startCall = true)
+        }
+    }
+
+    private fun providerIcon(provider: Provider): Int = when (provider) {
+        Provider.BOT -> R.drawable.lucide_bot
+        Provider.DOT -> R.drawable.lucide_orbit
+        Provider.DUET -> R.drawable.lucide_sparkles
+        Provider.CHATGPT -> R.drawable.lucide_audio_lines
+        Provider.GROK -> R.drawable.lucide_audio_waveform
+        Provider.CLAUDE -> R.drawable.lucide_mic
     }
 
     private fun canStart(contact: Contact): Boolean {
@@ -307,7 +328,12 @@ class MainActivity : Activity() {
         val view = statusView ?: return
         val call = GrokCallStatus.call?.takeIf { it.key == displayedCall }
         val title = if (call == null) "최근에 연 앱" else "통화 상태"
-        recentTitle?.let { if (it.text.toString() != title) it.text = title }
+        recentTitle?.let {
+            if (it.text.toString() != title) {
+                it.text = title
+                it.withIcon(if (call == null) R.drawable.lucide_history else R.drawable.lucide_phone, PAPER, size = 17)
+            }
+        }
         hangUpView?.visibility = if (call?.phase == GrokCallStatus.Phase.ENDED) View.GONE else View.VISIBLE
         if (call == null) {
             view.visibility = View.GONE
@@ -410,21 +436,23 @@ class MainActivity : Activity() {
         provider == Provider.BOT && store.grokBotReturnEnabled
 
     private fun card(
-        mark: String, name: String, detail: String, photo: Bitmap? = null,
+        symbol: Int, name: String, detail: String, detailIcon: Int? = null, photo: Bitmap? = null,
         edit: (() -> Unit)? = null, click: () -> Unit,
     ): View = FrameLayout(this).apply {
         val body = column().apply {
-            minimumHeight = dp(120)
-            setPadding(dp(13), dp(10), dp(13), dp(10))
+            minimumHeight = dp(126)
+            setPadding(dp(12), dp(11), dp(12), dp(11))
             background = selectable(PAPER, SURFACE, INK, 12)
-            val size = if (edit != null) 52 else 38
-            addView(avatarMark(mark, photo), LinearLayout.LayoutParams(dp(size), dp(size)))
-            gap(6)
+            val size = if (edit != null) 52 else 43
+            addView(avatarMark(symbol, photo), LinearLayout.LayoutParams(dp(size), dp(size)))
+            gap(7)
             addView(label(name, 17, bold = true).apply {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
             })
-            addView(label(detail, 13, MUTED))
+            addView(label(detail, 13, MUTED).apply {
+                if (detailIcon != null) withIcon(detailIcon, MUTED, size = 15)
+            })
             contentDescription = "$name, $detail"
             isFocusable = true
             setOnClickListener { click() }
@@ -435,13 +463,10 @@ class MainActivity : Activity() {
         }
         addView(body, FrameLayout.LayoutParams(MATCH, MATCH))
         if (edit != null) {
-            val button = action("편집", click = edit).apply {
-                minWidth = dp(48)
-                contentDescription = "$name 편집"
-            }
-            addView(button, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(9)
-                marginEnd = dp(12)
+            val button = iconButton(R.drawable.lucide_pencil, "$name 편집", edit)
+            addView(button, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(11)
+                marginEnd = dp(11)
             })
         }
     }
@@ -492,27 +517,30 @@ class MainActivity : Activity() {
         centered.addView(settings, FrameLayout.LayoutParams(width, MATCH, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         settings.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(action("‹", click = ::closeSettings).apply {
-                textSize = 27f
-                minWidth = dp(48)
-                contentDescription = "콜센터로 돌아가기"
-            })
+            addView(iconButton(R.drawable.lucide_arrow_left, "콜센터로 돌아가기", ::closeSettings),
+                LinearLayout.LayoutParams(dp(48), dp(48)))
             val title = label("설정", 25, bold = true).apply { isAccessibilityHeading = true }
             addView(title, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(13) })
         })
 
-        val accessibility = if (CallAccessibilityService.ready) "연결됨" else "꺼짐"
-        val autoReturn = if (store.grokBotReturnEnabled) "켜짐" else "꺼짐"
         settingsGroup(settings, "통화", listOf(
-            settingRow("접근성 설정", accessibility, ::accessibilityInfo),
-            settingRow("통화 중 콜센터로 복귀", autoReturn, ::returnSettings),
-            settingRow("통화 버튼 이름 편집", click = ::chooseProvider),
-            settingRow("최근 통화 버튼 진단", click = ::callDiagnostics),
+            settingRow(R.drawable.lucide_accessibility, "접근성 설정",
+                enabled = CallAccessibilityService.ready, onLabel = "연결됨", click = ::accessibilityInfo),
+            settingRow(R.drawable.lucide_phone_forwarded, "통화 중 콜센터로 복귀",
+                enabled = store.grokBotReturnEnabled, click = ::returnSettings),
+            settingRow(R.drawable.lucide_sliders_horizontal, "통화 버튼 이름 편집", click = ::chooseProvider),
+            settingRow(R.drawable.lucide_clipboard_list, "최근 통화 버튼 진단", click = ::callDiagnostics),
         ))
-        settingsGroup(settings, "연락처", listOf(settingRow("Grok Bot 연락처 편집", click = ::chooseBot)))
-        settingsGroup(settings, "화면", listOf(settingRow("전자잉크 설정 안내", click = ::inkSettings)))
+        settingsGroup(settings, "연락처", listOf(
+            settingRow(R.drawable.lucide_contact_round, "Grok Bot 연락처 편집", click = ::chooseBot),
+        ))
+        settingsGroup(settings, "화면", listOf(
+            settingRow(R.drawable.lucide_book_open, "전자잉크 설정 안내", click = ::inkSettings),
+        ))
         settings.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         settings.gap(26)
+        settings.addView(View(this).apply { setBackgroundColor(DIVIDER) }, LinearLayout.LayoutParams(MATCH, dp(1)))
+        settings.gap(12)
         val version = label("${getString(R.string.app_name)} · v${appVersion()}", 14, MUTED)
         version.gravity = Gravity.CENTER
         settings.addView(version)
@@ -530,24 +558,38 @@ class MainActivity : Activity() {
         }
         rows.forEachIndexed { index, row ->
             if (index > 0) {
-                group.addView(View(this).apply { setBackgroundColor(DIVIDER) }, LinearLayout.LayoutParams(MATCH, dp(1)))
+                group.addView(View(this).apply { setBackgroundColor(DIVIDER) },
+                    LinearLayout.LayoutParams(MATCH, dp(1)).apply { marginStart = dp(59) })
             }
             group.addView(row)
         }
         parent.addView(group)
     }
 
-    private fun settingRow(name: String, state: String? = null, click: () -> Unit): View =
+    private fun settingRow(
+        symbol: Int, name: String, enabled: Boolean? = null, onLabel: String = "켜짐", click: () -> Unit,
+    ): View =
         LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(58)
-            setPadding(dp(14), dp(8), dp(13), dp(8))
+            minimumHeight = dp(60)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             background = selectable(Color.TRANSPARENT, SURFACE, Color.TRANSPARENT, 0, weight = 0)
-            addView(label(name, 16, bold = true), LinearLayout.LayoutParams(0, WRAP, 1f))
-            if (state != null) {
-                addView(label(state, 14, MUTED), LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(8) })
+            val tile = icon(symbol).apply {
+                background = box(SURFACE, DIVIDER, 1, 8)
+                setPadding(dp(7), dp(7), dp(7), dp(7))
             }
-            addView(label("›", 23, MUTED), LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(9) })
+            addView(tile, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(11) })
+            addView(label(name, 16, bold = true), LinearLayout.LayoutParams(0, WRAP, 1f))
+            val state = enabled?.let { if (it) onLabel else "꺼짐" }
+            if (enabled != null && state != null) {
+                val badge = label(state, 12, if (enabled) PAPER else INK, bold = true).apply {
+                    background = box(if (enabled) INK else PAPER, if (enabled) INK else DIVIDER, 1, 6)
+                    setPadding(dp(7), dp(3), dp(7), dp(3))
+                }
+                addView(badge, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(7) })
+            }
+            addView(icon(R.drawable.lucide_chevron_right, MUTED),
+                LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginStart = dp(7) })
             contentDescription = if (state == null) name else "$name, $state"
             for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             isFocusable = true
@@ -555,13 +597,13 @@ class MainActivity : Activity() {
         }
 
     private fun callDiagnostics() {
-        AlertDialog.Builder(this).setTitle("최근 통화 버튼 진단")
+        AlertDialog.Builder(this).setTitle("최근 통화 버튼 진단").setIcon(R.drawable.lucide_clipboard_list)
             .setMessage(CallAttempt.latest?.details() ?: "통화 시작 또는 끊기를 누르면 여기에 결과가 표시돼요.")
             .setPositiveButton("닫기", null).show()
     }
 
     private fun inkSettings() {
-        AlertDialog.Builder(this).setTitle("전자잉크 설정")
+        AlertDialog.Builder(this).setTitle("전자잉크 설정").setIcon(R.drawable.lucide_book_open)
             .setMessage("Grok Bot·ChatGPT를 연 뒤 BOOX 제어 센터의 E Ink Center → 앱 최적화에서 글자 굵기, 배경 밝기, 새로 고침 모드를 앱별로 설정하세요. Leaf Call Center는 일반 모드에서 보기 좋게 구성했어요.")
             .setPositiveButton("닫기", null).show()
     }
@@ -577,7 +619,7 @@ class MainActivity : Activity() {
     }
 
     private fun returnSettings() {
-        AlertDialog.Builder(this).setTitle("Grok Bot 통화 중 콜센터로 복귀")
+        AlertDialog.Builder(this).setTitle("Grok Bot 통화 중 콜센터로 복귀").setIcon(R.drawable.lucide_phone_forwarded)
             .setMessage("Grok Bot의 통화 화면을 확인하면 콜센터로 돌아옵니다. Grok Bot이 백그라운드에서 통화를 유지할 수 있는 기기에서 사용하세요.")
             .setNegativeButton("취소", null)
             .setPositiveButton(if (store.grokBotReturnEnabled) "끄기" else "켜기") { _, _ ->
@@ -587,7 +629,7 @@ class MainActivity : Activity() {
     }
 
     private fun accessibilityInfo() {
-        AlertDialog.Builder(this).setTitle("통화 버튼 연결")
+        AlertDialog.Builder(this).setTitle("통화 버튼 연결").setIcon(R.drawable.lucide_accessibility)
             .setMessage("항목의 통화 시작이나 끊기를 누르면, 해당 공식 앱에서 설정한 버튼 이름이 정확히 한 번 일치할 때 대신 누릅니다. 이 앱은 화면 내용과 음성을 저장하거나 전송하지 않습니다. 이 기능을 끈 상태에서도 앱과 봇 목록을 열 수 있어요.")
             .setNegativeButton("닫기", null)
             .setPositiveButton("Android 설정 열기") { _, _ ->
@@ -598,7 +640,7 @@ class MainActivity : Activity() {
     private fun chooseProvider() {
         val providers = Provider.entries.filter { it != Provider.DUET }
         val names = providers.map { it.title }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("통화 버튼 이름 편집")
+        AlertDialog.Builder(this).setTitle("통화 버튼 이름 편집").setIcon(R.drawable.lucide_sliders_horizontal)
             .setItems(names) { _, index -> editRules(providers[index]) }.show()
     }
 
@@ -628,31 +670,40 @@ class MainActivity : Activity() {
     private fun chooseBot() {
         val bots = store.contacts().filter { it.botId.isNotEmpty() }
         val names = (bots.map { it.name } + "새 Grok Bot 추가").toTypedArray()
-        AlertDialog.Builder(this).setTitle("Grok Bot 연락처")
+        AlertDialog.Builder(this).setTitle("Grok Bot 연락처").setIcon(R.drawable.lucide_contact_round)
             .setItems(names) { _, index -> bots.getOrNull(index)?.let(::manageBot) ?: editBot(null) }.show()
     }
 
     private fun manageBot(contact: Contact) {
-        val choices = arrayOf("이름과 링크 편집", "얼굴 사진", "홈 화면에 추가")
-        AlertDialog.Builder(this).setTitle(contact.name).setItems(choices) { _, selected ->
-            when (selected) {
-                0 -> editBot(contact)
-                1 -> avatarSettings(contact)
-                2 -> if (!shortcuts.pin(contact)) toast("이 홈 앱에서 바로가기 추가를 지원하는지 확인해 주세요.")
+        val menu = column().apply { setPadding(dp(12), dp(8), dp(12), dp(12)) }
+        val dialog = AlertDialog.Builder(this).setTitle(contact.name).setView(wrap(menu)).create()
+        menu.addView(settingRow(R.drawable.lucide_pencil, "이름과 링크 편집") {
+            dialog.dismiss()
+            editBot(contact)
+        })
+        menu.addView(settingRow(R.drawable.lucide_image, "얼굴 사진") {
+            dialog.dismiss()
+            avatarSettings(contact)
+        })
+        menu.addView(settingRow(R.drawable.lucide_house, "홈 화면에 추가") {
+            dialog.dismiss()
+            if (!shortcuts.pin(contact)) {
+                toast("이 홈 앱에서 바로가기 추가를 지원하는지 확인해 주세요.")
             }
-        }.show()
+        })
+        dialog.show()
     }
 
     private fun avatarSettings(contact: Contact) {
         val photo = avatars.read(contact.key)
         val content = form().apply {
-            addView(avatarMark(contact.provider.mark, photo), LinearLayout.LayoutParams(dp(108), dp(108)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-            })
+            addView(avatarMark(providerIcon(contact.provider), photo, iconSize = 52),
+                LinearLayout.LayoutParams(dp(108), dp(108)).apply { gravity = Gravity.CENTER_HORIZONTAL })
             gap(12)
             addView(label("기기에 저장된 사진을 봇 카드와 통화 화면에 표시해요.", 15, MUTED))
         }
-        val dialog = AlertDialog.Builder(this).setTitle("${contact.name} · 얼굴 사진").setView(content)
+        val dialog = AlertDialog.Builder(this).setTitle("${contact.name} · 얼굴 사진")
+            .setIcon(R.drawable.lucide_image).setView(content)
             .setNegativeButton("닫기", null)
             .setPositiveButton(if (photo == null) "사진 선택" else "사진 변경") { _, _ -> pickAvatar(contact) }
         if (photo != null) {
@@ -667,14 +718,14 @@ class MainActivity : Activity() {
     }
 
     private fun avatar(contact: Contact, onDark: Boolean = false): View =
-        avatarMark(contact.provider.mark, avatars.read(contact.key), onDark)
+        avatarMark(providerIcon(contact.provider), avatars.read(contact.key), onDark, iconSize = 30)
 
-    private fun avatarMark(mark: String, photo: Bitmap?, onDark: Boolean = false): View {
+    private fun avatarMark(symbol: Int, photo: Bitmap?, onDark: Boolean = false, iconSize: Int = 24): View {
         if (photo == null) {
-            return label(mark, 18, if (onDark) PAPER else INK, bold = true).apply {
-                gravity = Gravity.CENTER
-                background = box(if (onDark) INK else PAPER, if (onDark) PAPER else INK, 1, 8)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            return FrameLayout(this).apply {
+                background = box(if (onDark) INK else SURFACE, if (onDark) PAPER else DIVIDER, 1, 10)
+                addView(icon(symbol, if (onDark) PAPER else INK),
+                    FrameLayout.LayoutParams(dp(iconSize), dp(iconSize), Gravity.CENTER))
             }
         }
         return ImageView(this).apply {
@@ -804,16 +855,45 @@ class MainActivity : Activity() {
 
     private fun wrap(form: LinearLayout) = ScrollView(this).apply { addView(form) }
 
-    private fun action(text: String, dark: Boolean = false, click: () -> Unit): TextView {
-        val foreground = if (dark) PAPER else INK
+    private fun action(
+        text: String, symbol: Int, foreground: Int = INK, surface: Int = PAPER, click: () -> Unit,
+    ): TextView {
         return label(text, 14, foreground, bold = true).apply {
-            setPadding(dp(12), dp(5), dp(12), dp(5))
+            withIcon(symbol, foreground, size = 18)
+            setPadding(dp(11), dp(5), dp(11), dp(5))
             minHeight = dp(48)
             gravity = Gravity.CENTER
-            background = selectable(if (dark) INK else PAPER, if (dark) MUTED else SURFACE, foreground, 8)
+            background = selectable(surface, if (surface == INK) MUTED else SURFACE, foreground, 8)
             isFocusable = true
             setOnClickListener { click() }
         }
+    }
+
+    private fun icon(symbol: Int, color: Int? = null): ImageView = ImageView(this).apply {
+        setImageResource(symbol)
+        if (color != null) imageTintList = ColorStateList.valueOf(color)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    private fun iconButton(symbol: Int, description: String, click: () -> Unit): View =
+        ImageButton(this).apply {
+            setImageResource(symbol)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            background = selectable(PAPER, SURFACE, INK, 8)
+            contentDescription = description
+            isFocusable = true
+            setOnClickListener { click() }
+        }
+
+    private fun TextView.withIcon(symbol: Int, color: Int, size: Int) {
+        val icon = requireNotNull(context.getDrawable(symbol)).mutate().apply {
+            setTint(color)
+            setBounds(0, 0, dp(size), dp(size))
+        }
+        setCompoundDrawablesRelative(icon, null, null, null)
+        compoundDrawablePadding = dp(6)
     }
 
     private fun label(text: String, size: Int, color: Int = INK, bold: Boolean = false): TextView =
