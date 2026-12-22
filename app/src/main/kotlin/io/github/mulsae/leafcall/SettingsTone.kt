@@ -9,25 +9,26 @@ import kotlin.math.sin
 internal object SettingsTone {
     const val SAMPLE_RATE = 16_000
     const val MAX_FRAME_SIZE = 128
-    private const val BIT_SAMPLES = 40
+    private const val BIT_SAMPLES = 64
+    private const val DETECTION_SAMPLES = 32
     private const val CHECKSUM_BYTES = 16
-    private val magic = "BOTDIAL\u0002".toByteArray(Charsets.US_ASCII)
-    private val coefficients = DoubleArray(2) { bit -> 2 * cos(2 * PI * (4 + 2 * bit) / BIT_SAMPLES) }
+    private val magic = "BOTDIAL\u0003".toByteArray(Charsets.US_ASCII)
+    private val coefficients = DoubleArray(2) { bit -> 2 * cos(2 * PI * (4 + 6 * bit) / BIT_SAMPLES) }
     private val waves = Array(2) { bit ->
         ShortArray(BIT_SAMPLES) { index ->
-            (10_000 * sin(2 * PI * (4 + 2 * bit) * index / BIT_SAMPLES)).toInt().toShort()
+            (12_000 * sin(2 * PI * (4 + 6 * bit) * index / BIT_SAMPLES)).toInt().toShort()
         }
     }
 
-    // Two tones at 1600 and 2400 Hz. Each byte has a start bit, eight data bits, and a stop bit.
+    // Two 4 ms tones at 1000 and 2500 Hz. An extra stop bit leaves space between bytes.
     fun encode(payload: ByteArray): ShortArray {
         require(payload.size in 1..MAX_FRAME_SIZE)
         val packet = ByteArray(10) { 0x55 } + magic +
             byteArrayOf((payload.size shr 8).toByte(), payload.size.toByte()) + payload + checksum(payload, payload.size)
-        val leader = 32
-        val leadIn = SAMPLE_RATE * 3 / 8
-        val tail = SAMPLE_RATE / 32
-        val audio = ShortArray(leadIn + tail + (leader + packet.size * 10) * BIT_SAMPLES)
+        val leader = 36
+        val leadIn = SAMPLE_RATE / 2
+        val tail = SAMPLE_RATE / 20
+        val audio = ShortArray(leadIn + tail + (leader + packet.size * 11) * BIT_SAMPLES)
         var offset = leadIn
         fun bit(value: Int) {
             waves[value].copyInto(audio, offset)
@@ -38,6 +39,7 @@ internal object SettingsTone {
             bit(0)
             for (index in 0..7) bit((byte.toInt() shr index) and 1)
             bit(1)
+            bit(1)
         }
         return audio
     }
@@ -46,7 +48,7 @@ internal object SettingsTone {
         MessageDigest.getInstance("SHA-256").apply { update(bytes, 0, size) }.digest().copyOf(CHECKSUM_BYTES)
 
     class Decoder {
-        private val window = ShortArray(BIT_SAMPLES)
+        private val window = ShortArray(DETECTION_SAMPLES)
         private val packet = Packet()
         private var position = 0
         private var index = 0
@@ -55,14 +57,16 @@ internal object SettingsTone {
         private var sampleBitAt = 0
         private var bitIndex = 0
         private var byte = 0
+        val hasSync: Boolean
+            get() = packet.sawHeader
 
         fun feed(samples: ShortArray, length: Int = samples.size): ByteArray? {
             for (offset in 0 until length) {
                 window[position] = samples[offset]
-                position = (position + 1) % BIT_SAMPLES
+                position = (position + 1) % DETECTION_SAMPLES
                 index++
-                if (index < BIT_SAMPLES || index % 2 != 0 || index < sampleBitAt) continue
-                val tone = detect()
+                if (index < DETECTION_SAMPLES || index % 2 != 0 || index < sampleBitAt) continue
+                val tone = detect(sampleBitAt != 0 && bitIndex < 8)
                 if (tone >= 0) {
                     lastTone = index
                 } else if (lastTone > 0 && index - lastTone > BIT_SAMPLES * 12) {
@@ -92,16 +96,16 @@ internal object SettingsTone {
             return null
         }
 
-        private fun detect(): Int {
+        private fun detect(dataBit: Boolean): Int {
             var energy = 0.0
             var low = 0.0
             var lowBefore = 0.0
             var high = 0.0
             var highBefore = 0.0
             var cursor = position
-            repeat(BIT_SAMPLES) {
+            repeat(DETECTION_SAMPLES) {
                 val value = window[cursor].toDouble()
-                cursor = (cursor + 1) % BIT_SAMPLES
+                cursor = (cursor + 1) % DETECTION_SAMPLES
                 energy += value * value
                 val nextLow = value + coefficients[0] * low - lowBefore
                 lowBefore = low
@@ -112,10 +116,11 @@ internal object SettingsTone {
             }
             val lowPower = low * low + lowBefore * lowBefore - coefficients[0] * low * lowBefore
             val highPower = high * high + highBefore * highBefore - coefficients[1] * high * highBefore
-            val floor = maxOf(800_000.0, energy * 4.8)
+            val floor = maxOf(50_000.0, energy * if (dataBit) 2.0 else 3.2)
+            val ratio = if (dataBit) 1.10 else 1.35
             return when {
-                lowPower > floor && lowPower > 1.35 * highPower -> 0
-                highPower > floor && highPower > 1.35 * lowPower -> 1
+                lowPower > floor && lowPower > ratio * highPower -> 0
+                highPower > floor && highPower > ratio * lowPower -> 1
                 else -> -1
             }
         }
@@ -126,6 +131,8 @@ internal object SettingsTone {
         private var size = 0
         private var position = 0
         private var data: ByteArray? = null
+        var sawHeader = false
+            private set
 
         fun reset() {
             prefix = 0
@@ -148,6 +155,7 @@ internal object SettingsTone {
             when {
                 prefix < magic.size -> {
                     prefix = if (value == magic[prefix].toInt()) prefix + 1 else if (value == magic[0].toInt()) 1 else 0
+                    if (prefix == magic.size) sawHeader = true
                 }
                 prefix == magic.size -> {
                     size = value shl 8

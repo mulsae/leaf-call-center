@@ -3,10 +3,13 @@ package io.github.mulsae.leafcall
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
@@ -14,6 +17,10 @@ import java.util.Locale
 
 @Suppress("DEPRECATION") // Android 10 still uses pooled accessibility nodes.
 class CallAccessibilityService : AccessibilityService() {
+    internal enum class Connection(val label: String) {
+        OFF("꺼짐"), WAITING("연결 대기"), READY("연결됨"),
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private val pollTask = Runnable(::poll)
     private val observeTask = Runnable(::observeForegroundCall)
@@ -23,6 +30,10 @@ class CallAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         connected = this
+        val deferred = deferredCall
+        deferredCall = null
+        bindHandler.removeCallbacks(bindTimeout)
+        deferred?.start?.invoke(this)
         onReadyChanged?.invoke()
     }
 
@@ -43,14 +54,22 @@ class CallAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = clearRequest()
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        disconnected()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        disconnected()
+        super.onDestroy()
+    }
+
+    private fun disconnected() {
         clearRequest()
         stopWatching()
-        if (connected === this) {
-            connected = null
-            onReadyChanged?.invoke()
-        }
-        super.onDestroy()
+        if (connected !== this) return
+        connected = null
+        onReadyChanged?.invoke()
     }
 
     private fun clearRequest(reason: String = "검사 중단") {
@@ -333,6 +352,13 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private class DeferredCall(val attempt: CallAttempt?, val start: (CallAccessibilityService) -> Unit)
+        private val bindHandler = Handler(Looper.getMainLooper())
+        private var deferredCall: DeferredCall? = null
+        private val bindTimeout = Runnable {
+            deferredCall?.attempt?.result = "접근성은 켜져 있지만 Android 서비스 연결 지연"
+            deferredCall = null
+        }
         private const val CHAT_WAIT_MS = 60_000L
         private const val BUTTON_WAIT_MS = 18_000L
         private const val STATUS_WAIT_MS = 18_000L
@@ -349,7 +375,19 @@ class CallAccessibilityService : AccessibilityService() {
         internal val ready: Boolean
             get() = connected != null
 
+        internal fun connection(context: Context): Connection {
+            if (ready) return Connection.READY
+            val component = ComponentName(context, CallAccessibilityService::class.java)
+            val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            return if (enabled?.split(':')?.any { ComponentName.unflattenFromString(it) == component } == true) {
+                Connection.WAITING
+            } else Connection.OFF
+        }
+
         internal fun cancel() {
+            deferredCall?.attempt?.result = "접근성 서비스 연결 대기 취소"
+            deferredCall = null
+            bindHandler.removeCallbacks(bindTimeout)
             connected?.clearRequest()
         }
 
@@ -362,21 +400,34 @@ class CallAccessibilityService : AccessibilityService() {
             grok: GrokCallControls? = null,
             returnToDashboard: Boolean = false,
             attempt: CallAttempt? = null,
+            waitForConnection: Boolean = false,
         ) {
-            val service = connected
-            if (service == null || button.isBlank()) {
-                attempt?.result = if (service == null) "접근성 서비스 연결 필요" else "버튼 이름을 설정해 주세요"
+            if (button.isBlank()) {
+                attempt?.result = "버튼 이름을 설정해 주세요"
                 return
             }
-            service.clearRequest()
-            val watch = grok?.let { service.Watch(appId, it) }
-            if (watch != null && !end) {
-                service.stopWatching()
-                GrokCallStatus.connecting(watch.key)
+            val start: (CallAccessibilityService) -> Unit = { service ->
+                service.clearRequest()
+                val watch = grok?.let { service.Watch(appId, it) }
+                if (watch != null && !end) {
+                    service.stopWatching()
+                    GrokCallStatus.connecting(watch.key)
+                }
+                attempt?.result = "화면 확인 중"
+                service.pending = Request(appId, button, navigation, anchor, end, watch, returnToDashboard, attempt)
+                service.schedulePoll(SystemClock.uptimeMillis() + POLL_MS)
             }
-            attempt?.result = "화면 확인 중"
-            service.pending = Request(appId, button, navigation, anchor, end, watch, returnToDashboard, attempt)
-            service.schedulePoll(SystemClock.uptimeMillis() + POLL_MS)
+            val service = connected
+            if (service != null) {
+                start(service)
+            } else if (waitForConnection) {
+                deferredCall = DeferredCall(attempt, start)
+                attempt?.result = "접근성 서비스 연결 대기"
+                bindHandler.removeCallbacks(bindTimeout)
+                bindHandler.postDelayed(bindTimeout, 12_000L)
+            } else {
+                attempt?.result = "접근성 서비스 연결 필요"
+            }
         }
 
         private fun selectors(rule: String): Set<String> =

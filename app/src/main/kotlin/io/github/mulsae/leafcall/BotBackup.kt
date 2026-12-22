@@ -3,12 +3,14 @@ package io.github.mulsae.leafcall
 
 import android.content.Context
 import android.net.Uri
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
+import java.util.zip.Deflater
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -36,17 +38,39 @@ internal class BotBackup(context: Context) {
 
     fun read(uri: Uri): Settings {
         val input = resolver.openInputStream(uri) ?: throw IOException("Could not open settings file")
-        return input.use { parse(readLimited(it)) }
+        return input.use { parse(JSONObject(validateJson(readLimited(it)))) }
     }
 
     fun forSound(): ByteArray {
+        val bots = JSONArray()
+        for (bot in store.bots()) {
+            bots.put(JSONArray().put(bot.key).put(bot.name).put(bot.botId).put(bot.anchor).put(bot.favorite))
+        }
+        val compact = JSONArray().put(1).put(store.grokBotReturnEnabled).put(store.showPrimaryGrokBot)
+            .put(store.keepScreenOn).put(bots).put(store.backupRules()).toString().toByteArray(Charsets.UTF_8)
+        require(compact.size <= MAX_BYTES)
         val bytes = ByteArrayOutputStream()
-        GZIPOutputStream(bytes).use { it.write(snapshot()) }
+        val gzip = object : GZIPOutputStream(bytes) {
+            init { def.setLevel(Deflater.BEST_COMPRESSION) }
+        }
+        gzip.use { it.write(compact) }
         return bytes.toByteArray()
     }
 
-    fun fromSound(data: ByteArray): Settings =
-        GZIPInputStream(ByteArrayInputStream(data)).use { parse(readLimited(it)) }
+    fun fromSound(data: ByteArray): Settings {
+        val compact = GZIPInputStream(ByteArrayInputStream(data)).use { JSONArray(validateJson(readLimited(it))) }
+        require(compact.getInt(0) == 1)
+        val rows = compact.getJSONArray(4)
+        val bots = JSONArray()
+        for (index in 0 until rows.length()) {
+            val row = rows.getJSONArray(index)
+            bots.put(JSONObject().put("key", row.getString(0)).put("name", row.getString(1))
+                .put("id", row.getString(2)).put("anchor", row.getString(3)).put("favorite", row.getBoolean(4)))
+        }
+        return parse(JSONObject().put("version", 1).put("bots", bots).put("rules", compact.getJSONObject(5))
+            .put("autoReturn", compact.getBoolean(1)).put("showPrimary", compact.getBoolean(2))
+            .put("keepScreenOn", compact.getBoolean(3)))
+    }
 
     fun restore(settings: Settings): Int {
         val existing = store.bots()
@@ -62,7 +86,7 @@ internal class BotBackup(context: Context) {
         return merged.size - existing.size
     }
 
-    private fun parse(data: ByteArray): Settings {
+    private fun validateJson(data: ByteArray): String {
         val json = data.toString(Charsets.UTF_8)
         var depth = 0
         var quoted = false
@@ -78,7 +102,10 @@ internal class BotBackup(context: Context) {
             }
         }
         require(depth == 0 && !quoted)
-        val metadata = JSONObject(json)
+        return json
+    }
+
+    private fun parse(metadata: JSONObject): Settings {
         require(metadata.getInt("version") == 1)
         val entries = metadata.getJSONArray("bots")
         val usedKeys = Contact.Provider.entries.mapTo(mutableSetOf(ContactStore.PRIMARY_BOT)) { it.name }

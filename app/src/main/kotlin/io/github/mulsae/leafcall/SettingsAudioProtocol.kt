@@ -12,9 +12,9 @@ internal object SettingsAudioProtocol {
     private const val CHUNK_SIZE = 64
     private const val HEADER_SIZE = 7
     private const val SHA256_SIZE = 32
-    private const val ACK_TIMEOUT = 3000L
+    private const val ACK_TIMEOUT = 4500L
     private const val MAX_ATTEMPTS = 4
-    private const val SESSION_TIMEOUT = 240_000L
+    private const val HELLO_ATTEMPTS = 7
 
     class Failure(message: String) : IOException(message)
 
@@ -47,11 +47,11 @@ internal object SettingsAudioProtocol {
     ) {
         if (data.size !in 1..MAX_PAYLOAD) throw Failure("설정이 소리 전송 한도를 넘었어요. 파일로 보내기를 사용해 주세요.")
         val session = Random.nextInt()
-        val deadline = now() + SESSION_TIMEOUT
-        val checksum = digest(data)
-        val greeting = ByteBuffer.allocate(2 + SHA256_SIZE).putShort(data.size.toShort()).put(checksum).array()
-        exchange(link, Frame(Kind.HELLO, session, data = greeting), Kind.READY, deadline, canceled)
         val total = chunkCount(data.size)
+        val deadline = sessionDeadline(total)
+        val checksum = digest(data)
+        val greeting = ByteBuffer.allocate(2).putShort(data.size.toShort()).array()
+        exchange(link, Frame(Kind.HELLO, session, data = greeting), Kind.READY, deadline, canceled)
         progress(0, total)
         for (index in 0 until total) {
             val from = index * CHUNK_SIZE
@@ -59,24 +59,23 @@ internal object SettingsAudioProtocol {
             exchange(link, Frame(Kind.DATA, session, index, part), Kind.ACK, deadline, canceled)
             progress(index + 1, total)
         }
-        exchange(link, Frame(Kind.FINISH, session, total), Kind.VERIFIED, deadline, canceled)
+        exchange(link, Frame(Kind.FINISH, session, total, checksum), Kind.VERIFIED, deadline, canceled)
         link.play(Frame(Kind.DONE, session, total))
         checkCanceled(canceled)
     }
 
     fun receive(link: Link, canceled: AtomicBoolean, progress: (Int, Int) -> Unit): ByteArray {
         val greeting = link.listen(60_000L) { frame ->
-            frame.kind == Kind.HELLO && frame.sequence == 0 && frame.data.size == 2 + SHA256_SIZE &&
+            frame.kind == Kind.HELLO && frame.sequence == 0 && frame.data.size == 2 &&
                 ByteBuffer.wrap(frame.data).short.toInt() in 1..MAX_PAYLOAD
         }
         checkCanceled(canceled)
         if (greeting == null) throw Failure("보내는 기기의 연결 신호를 받지 못했어요.")
 
-        val checksum = greeting.data.copyOfRange(2, greeting.data.size)
         val data = ByteArray(ByteBuffer.wrap(greeting.data).short.toInt())
         val total = chunkCount(data.size)
         val session = greeting.session
-        val deadline = now() + SESSION_TIMEOUT
+        val deadline = sessionDeadline(total)
         var next = 0
         link.play(Frame(Kind.READY, session))
         progress(0, total)
@@ -87,7 +86,7 @@ internal object SettingsAudioProtocol {
                     Kind.HELLO -> candidate.sequence == 0 && candidate.data.contentEquals(greeting.data)
                     Kind.DATA -> candidate.sequence in 0 until total && candidate.sequence in (next - 1)..next &&
                         candidate.data.size == minOf(CHUNK_SIZE, data.size - candidate.sequence * CHUNK_SIZE)
-                    Kind.FINISH -> next == total && candidate.sequence == total && candidate.data.isEmpty()
+                    Kind.FINISH -> next == total && candidate.sequence == total && candidate.data.size == SHA256_SIZE
                     else -> false
                 }
             }
@@ -107,11 +106,11 @@ internal object SettingsAudioProtocol {
                     }
                 }
                 Kind.FINISH -> {
-                    if (!MessageDigest.isEqual(digest(data), checksum)) {
+                    if (!MessageDigest.isEqual(digest(data), frame.data)) {
                         link.play(Frame(Kind.REJECTED, session, total))
                         throw Failure("받은 설정의 무결성 확인에 실패했어요. 다시 보내 주세요.")
                     }
-                    finish(link, session, total, canceled)
+                    finish(link, frame, canceled)
                     return data
                 }
                 else -> error("Unexpected reply")
@@ -122,7 +121,7 @@ internal object SettingsAudioProtocol {
     private fun exchange(
         link: Link, frame: Frame, expected: Kind, deadline: Long, canceled: AtomicBoolean,
     ) {
-        repeat(MAX_ATTEMPTS) {
+        repeat(if (frame.kind == Kind.HELLO) HELLO_ATTEMPTS else MAX_ATTEMPTS) {
             remaining(deadline, canceled)
             link.play(frame)
             val response = link.listen(minOf(remaining(deadline, canceled), ACK_TIMEOUT)) { reply ->
@@ -137,21 +136,23 @@ internal object SettingsAudioProtocol {
         throw Failure("받는 기기의 수신 확인이 없어요. 두 기기를 가까이 두고 다시 시도해 주세요.")
     }
 
-    private fun finish(link: Link, session: Int, total: Int, canceled: AtomicBoolean) {
-        val deadline = now() + 12_000L
+    private fun finish(link: Link, finish: Frame, canceled: AtomicBoolean) {
+        val deadline = now() + 16_000L
         do {
-            link.play(Frame(Kind.VERIFIED, session, total))
+            link.play(Frame(Kind.VERIFIED, finish.session, finish.sequence))
             val left = deadline - now()
             if (left <= 0) break
             val reply = link.listen(left) {
-                it.session == session && it.sequence == total && it.data.isEmpty() &&
-                    (it.kind == Kind.FINISH || it.kind == Kind.DONE)
+                it.session == finish.session && it.sequence == finish.sequence &&
+                    ((it.kind == Kind.FINISH && it.data.contentEquals(finish.data)) ||
+                        (it.kind == Kind.DONE && it.data.isEmpty()))
             }
         } while (reply?.kind == Kind.FINISH)
         checkCanceled(canceled)
     }
 
     private fun chunkCount(size: Int) = (size + CHUNK_SIZE - 1) / CHUNK_SIZE
+    private fun sessionDeadline(chunks: Int) = now() + 90_000L + chunks * 9_000L
     private fun digest(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
     private fun now(): Long = System.nanoTime() / 1_000_000L
 

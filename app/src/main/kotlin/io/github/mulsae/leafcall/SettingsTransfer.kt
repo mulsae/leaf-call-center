@@ -99,8 +99,12 @@ internal class SettingsTransfer(private val activity: Activity, private val onRe
     }
 
     private fun receive() {
-        run("보내는 기기의 신호 기다리는 중", audio = true, onSuccess = ::confirmRestore) { canceled, status ->
-            val data = SettingsAudio(context, canceled).use { audio ->
+        run("소리로 설정 받기", audio = true, onSuccess = ::confirmRestore) { canceled, status ->
+            val data = SettingsAudio(
+                context, canceled,
+                onListening = { status("수신 준비됨. 이 화면을 열어 둔 채 원본 기기에서 보내기를 누르세요.") },
+                onSignal = { status("전송 신호 감지 · 연결 확인 중") },
+            ).use { audio ->
                 audio.prepare()
                 SettingsAudioProtocol.receive(audio, canceled) { received, total ->
                     status(if (received == total) "받은 설정 전체를 검증하고 있어요." else "설정 받는 중 · $received / $total")

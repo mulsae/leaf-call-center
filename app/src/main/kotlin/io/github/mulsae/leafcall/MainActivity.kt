@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ColorMatrix
@@ -61,6 +62,11 @@ class MainActivity : Activity() {
     private var hangUpView: View? = null
     private var displayedCall: String? = null
     private val timer = Handler(Looper.getMainLooper())
+    private val accessibilityObserver = object : ContentObserver(timer) {
+        override fun onChange(selfChange: Boolean) {
+            if (resumed) render()
+        }
+    }
     private val refreshStatus = Runnable(::updateStatus)
     private val refreshThumbnails = Runnable(::updateThumbnails)
     private val avatarBounds = Rect()
@@ -129,6 +135,8 @@ class MainActivity : Activity() {
         resumed = true
         CallAccessibilityService.cancel()
         CallAccessibilityService.onReadyChanged = ::render
+        contentResolver.registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+            false, accessibilityObserver)
         GrokCallStatus.onChanged = ::updateStatus
         render()
         handleEntry()
@@ -162,6 +170,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        contentResolver.unregisterContentObserver(accessibilityObserver)
         CallAccessibilityService.onReadyChanged = null
         GrokCallStatus.onChanged = null
         timer.removeCallbacks(refreshStatus)
@@ -213,7 +222,7 @@ class MainActivity : Activity() {
         }
         val installed = Provider.entries.distinctBy { it.appId }.filter(links::installed).mapTo(mutableSetOf()) { it.appId }
         val ready = CallAccessibilityService.ready
-        val startable = if (ready) {
+        val startable = if (CallAccessibilityService.connection(this) != CallAccessibilityService.Connection.OFF) {
             Provider.entries.filterTo(mutableSetOf()) { it.appId in installed && startRule(it).isNotBlank() }
         } else emptySet()
         val callable = contacts.filter { it.provider in startable && hasRequiredAnchor(it) }
@@ -502,7 +511,7 @@ class MainActivity : Activity() {
                 if (routeToBot) "" else store.rule(provider, "nav", ""),
                 anchor(contact), end = false,
                 grok = grokControls(contact), returnToDashboard = returnToDashboard(provider),
-                attempt = attempt,
+                attempt = attempt, waitForConnection = CallAccessibilityService.connection(this) == CallAccessibilityService.Connection.WAITING,
             )
         } else if (opened && attempt != null) {
             attempt.result = if (startRule(provider).isBlank()) "시작 버튼 이름을 설정해 주세요"
@@ -518,7 +527,8 @@ class MainActivity : Activity() {
             toast("공식 앱을 열 수 없어요.")
             return
         }
-        if (!CallAccessibilityService.ready) {
+        val connection = CallAccessibilityService.connection(this)
+        if (connection == CallAccessibilityService.Connection.OFF) {
             attempt.result = "접근성 서비스 연결 필요"
             toast("공식 앱에서 끊기 버튼을 눌러 주세요.")
             return
@@ -527,7 +537,7 @@ class MainActivity : Activity() {
         CallAccessibilityService.request(
             provider.appId, endRule(provider), navigation = "", anchor = "", end = true,
             grok = grokControls(contact), returnToDashboard = returnToDashboard(provider),
-            attempt = attempt,
+            attempt = attempt, waitForConnection = connection == CallAccessibilityService.Connection.WAITING,
         )
     }
 
@@ -696,9 +706,10 @@ class MainActivity : Activity() {
             addView(title, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(13) })
         })
 
+        val connection = CallAccessibilityService.connection(this)
         settingsGroup(settings, "통화", listOf(
             settingRow(R.drawable.lucide_accessibility, "접근성 설정",
-                enabled = CallAccessibilityService.ready, onLabel = "연결됨", click = ::accessibilityInfo),
+                enabled = connection == CallAccessibilityService.Connection.READY, stateLabel = connection.label, click = ::accessibilityInfo),
             settingRow(R.drawable.lucide_phone_forwarded, "통화 중 봇다이얼로 복귀",
                 enabled = store.grokBotReturnEnabled, click = ::returnSettings),
             settingRow(R.drawable.lucide_sliders_horizontal, "통화 버튼 이름 편집", click = ::chooseProvider),
@@ -753,7 +764,7 @@ class MainActivity : Activity() {
 
     private fun settingRow(
         symbol: Int, name: String, enabled: Boolean? = null, onLabel: String = "켜짐",
-        switch: Boolean = false, click: () -> Unit,
+        switch: Boolean = false, stateLabel: String? = null, click: () -> Unit,
     ): View =
         LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -778,7 +789,7 @@ class MainActivity : Activity() {
                 return@apply
             }
             addView(label(name, 16, bold = true), LinearLayout.LayoutParams(0, WRAP, 1f))
-            val state = enabled?.let { if (it) onLabel else "꺼짐" }
+            val state = stateLabel ?: enabled?.let { if (it) onLabel else "꺼짐" }
             if (enabled != null && state != null) {
                 val badge = label(state, 12, if (enabled) PAPER else INK, bold = true).apply {
                     background = box(if (enabled) INK else PAPER, if (enabled) INK else DIVIDER, 1, 6)
@@ -852,11 +863,18 @@ class MainActivity : Activity() {
     }
 
     private fun accessibilityInfo() {
+        val connection = CallAccessibilityService.connection(this)
+        val status = when (connection) {
+            CallAccessibilityService.Connection.READY -> "Android가 봇다이얼의 통화 버튼 서비스에 연결했어요."
+            CallAccessibilityService.Connection.WAITING ->
+                "Android 설정에서 서비스가 켜져 있고 실제 연결을 기다리고 있어요. 오래 걸리면 봇다이얼 통화 버튼을 껐다 다시 켜 보세요."
+            CallAccessibilityService.Connection.OFF -> "Android 접근성 설정에서 봇다이얼 통화 버튼을 켜 주세요."
+        }
         AlertDialog.Builder(this).setTitle("통화 버튼 연결").setIcon(R.drawable.lucide_accessibility)
-            .setMessage("항목의 통화 시작이나 끊기를 누르면, 해당 공식 앱에서 설정한 버튼 이름이 정확히 한 번 일치할 때 대신 누릅니다. 이 앱은 화면 내용과 음성을 저장하거나 전송하지 않습니다. 이 기능을 끈 상태에서도 앱과 봇 목록을 열 수 있어요.")
+            .setMessage("$status\n\n공식 앱에서 설정한 버튼 이름이 정확히 한 번 일치할 때 대신 누릅니다.")
             .setNegativeButton("닫기", null)
             .setPositiveButton("Android 설정 열기") { _, _ ->
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             }.show()
     }
 
