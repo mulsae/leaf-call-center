@@ -47,7 +47,10 @@ class GrokCallNotifications : NotificationListenerService() {
             if (listener !== this || call != current || GrokCallStatus.call != current) return@postDelayed
             val active = getActiveNotifications() ?: return@postDelayed
             notificationKey = active.singleOrNull { isCallNotification(it, current) }?.key
-            if (active.none { isCallNotification(it, current) }) GrokCallStatus.ended(current.key)
+            if (active.none { isCallNotification(it, current) }) {
+                GrokCallStatus.ended(current.key)
+                CallAccessibilityService.onNotificationEnded(current.key)
+            }
         }, 1200L)
     }
 

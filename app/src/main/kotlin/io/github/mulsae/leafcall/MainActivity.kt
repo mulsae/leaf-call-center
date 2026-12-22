@@ -85,6 +85,9 @@ class MainActivity : Activity() {
     private var savedSettingsOffset = 0
     private var settingsBackCallback: OnBackInvokedCallback? = null
     private var resumed = false
+    private var pressedControl: Press? = null
+
+    private class Press(val view: View)
 
     private data class DashboardCards(
         val contacts: List<Contact>, val installed: Set<String>, val callable: Set<String>, val width: Int,
@@ -170,6 +173,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        pressedControl?.let(::clearPress)
         contentResolver.unregisterContentObserver(accessibilityObserver)
         CallAccessibilityService.onReadyChanged = null
         GrokCallStatus.onChanged = null
@@ -593,15 +597,21 @@ class MainActivity : Activity() {
         private val name = label("", 17, bold = true).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
+            isDuplicateParentStateEnabled = true
+            setTextColor(pressedColors(INK, PAPER))
         }
-        private val detail = label("", 13, MUTED)
+        private val detail = label("", 13, MUTED).apply {
+            isDuplicateParentStateEnabled = true
+            setTextColor(pressedColors(MUTED, PAPER))
+            compoundDrawableTintList = pressedColors(MUTED, PAPER)
+        }
         private var model: CardModel? = null
 
         init {
             orientation = VERTICAL
             minimumHeight = dp(126)
             setPadding(dp(12), dp(11), dp(12), dp(11))
-            background = selectable(PAPER, SURFACE, INK, 12)
+            background = selectable(PAPER, SURFACE, INK, 12, confirmed = Color.BLACK)
             addView(avatar, LayoutParams(dp(43), dp(43)))
             gap(7)
             addView(name)
@@ -610,7 +620,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val clicked = model ?: return@setOnClickListener
                 val contact = clicked.contact
-                if (contact == null) editBot(null) else launch(contact, startCall = true)
+                if (contact == null) editBot(null) else showPress(this) { launch(contact, startCall = true) }
             }
             setOnLongClickListener {
                 val contact = model?.contact?.takeIf { it.botId.isNotEmpty() } ?: return@setOnLongClickListener false
@@ -626,6 +636,7 @@ class MainActivity : Activity() {
                 return
             }
             model = card
+            isActivated = false
             visibility = if (card == null) View.INVISIBLE else View.VISIBLE
             val key = card?.contact?.takeIf { it.provider == Provider.BOT }?.key
             if (thumbnail?.key != key) {
@@ -1164,17 +1175,43 @@ class MainActivity : Activity() {
 
     private fun wrap(form: LinearLayout) = ScrollView(this).apply { addView(form) }
 
+    private fun showPress(view: View, click: () -> Unit) {
+        if (pressedControl != null) return
+        val press = Press(view)
+        pressedControl = press
+        view.isActivated = true
+        view.postOnAnimation {
+            timer.postDelayed({
+                if (pressedControl === press) {
+                    click()
+                    timer.postDelayed({ clearPress(press) }, 650L)
+                }
+            }, 180L)
+        }
+    }
+
+    private fun clearPress(press: Press) {
+        if (pressedControl !== press) return
+        pressedControl = null
+        press.view.isActivated = false
+    }
+
     private fun action(
         text: String, symbol: Int, foreground: Int = INK, surface: Int = PAPER, click: () -> Unit,
     ): TextView {
         return label(text, 14, foreground, bold = true).apply {
             withIcon(symbol, foreground, size = 18)
+            val confirmed = if (surface == INK) PAPER else Color.BLACK
+            val ink = pressedColors(foreground, if (surface == INK) INK else PAPER)
+            setTextColor(ink)
+            compoundDrawableTintList = ink
             setPadding(dp(11), dp(5), dp(11), dp(5))
             minHeight = dp(48)
             gravity = Gravity.CENTER
-            background = selectable(surface, if (surface == INK) MUTED else SURFACE, foreground, 8)
+            background = selectable(surface, if (surface == INK) MUTED else SURFACE, foreground, 8,
+                confirmed = confirmed)
             isFocusable = true
-            setOnClickListener { click() }
+            setOnClickListener { showPress(this, click) }
         }
     }
 
@@ -1220,11 +1257,17 @@ class MainActivity : Activity() {
             setStroke(dp(weight), stroke)
         }
 
-    private fun selectable(normal: Int, active: Int, border: Int, radius: Int, weight: Int = 1): GradientDrawable =
+    private fun pressedColors(normal: Int, confirmed: Int) =
+        ColorStateList(arrayOf(intArrayOf(android.R.attr.state_activated), intArrayOf()), intArrayOf(confirmed, normal))
+
+    private fun selectable(
+        normal: Int, active: Int, border: Int, radius: Int, weight: Int = 1, confirmed: Int = normal,
+    ): GradientDrawable =
         box(normal, border, weight, radius).apply {
             color = ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf(android.R.attr.state_focused), intArrayOf()),
-                intArrayOf(active, active, normal),
+                arrayOf(intArrayOf(android.R.attr.state_activated), intArrayOf(android.R.attr.state_pressed),
+                    intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                intArrayOf(confirmed, active, active, normal),
             )
         }
 

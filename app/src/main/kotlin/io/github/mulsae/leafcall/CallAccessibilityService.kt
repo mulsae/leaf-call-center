@@ -24,6 +24,7 @@ class CallAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val pollTask = Runnable(::poll)
     private val observeTask = Runnable(::observeForegroundCall)
+    private val store by lazy { ContactStore(this) }
     private var pending: Request? = null
     private var watched: Watch? = null
     private var nextPollAt = Long.MAX_VALUE
@@ -112,12 +113,13 @@ class CallAccessibilityService : AccessibilityService() {
             if (root != null && inTarget) {
                 request.seenTarget = true
                 request.attempt?.screenSeen = true
-                if (request.clicked) {
+                if (request.end && endedCall(request.watch)) {
+                    finishRequest(request)
+                    return
+                } else if (request.clicked) {
                     val watch = checkNotNull(request.watch)
-                    if (observe(root, watch, confirmEnd = request.end)) {
-                        request.attempt?.result = if (request.end) "통화 종료 확인" else "통화 연결 확인"
-                        clearRequest()
-                        if (request.returnToDashboard) showDashboard()
+                    if (observe(root, watch, request.takeIf { it.end })) {
+                        finishRequest(request)
                         return
                     }
                     if (!request.end && request.returnToDashboard &&
@@ -135,6 +137,7 @@ class CallAccessibilityService : AccessibilityService() {
                         return
                     }
                     request.clicked = true
+                    request.clickWindow = root.windowId
                     request.attempt?.result = "버튼 누름 · 상태 확인 중"
                     if (!request.end) watched = watch
                     request.deadline = SystemClock.uptimeMillis() + STATUS_WAIT_MS
@@ -150,6 +153,7 @@ class CallAccessibilityService : AccessibilityService() {
         if (SystemClock.uptimeMillis() >= request.deadline) {
             if (request.clicked) {
                 clearRequest("제한 시간 안에 통화 상태 미확인")
+                if (request.end && request.returnToDashboard && inTarget) showDashboard()
             } else {
                 val reason = when {
                     !request.seenTarget -> "공식 앱 화면이 열리지 않았어요."
@@ -173,6 +177,15 @@ class CallAccessibilityService : AccessibilityService() {
         handler.postAtTime(pollTask, at)
     }
 
+    private fun endedCall(watch: Watch?): Boolean =
+        watch != null && GrokCallStatus.call?.let { it.key == watch.key && it.phase == GrokCallStatus.Phase.ENDED } == true
+
+    private fun finishRequest(request: Request) {
+        request.attempt?.result = if (request.end) "통화 종료 확인" else "통화 연결 확인"
+        clearRequest()
+        if (request.returnToDashboard) showDashboard()
+    }
+
     private fun observeForegroundCall() {
         val watch = watched ?: return
         if (pending != null) return
@@ -181,23 +194,26 @@ class CallAccessibilityService : AccessibilityService() {
             if (root.packageName?.toString() == watch.appId &&
                 (watch.anchor.isEmpty() || hasLabel(root, watch.anchor, watch.appId))
             ) {
-                observe(root, watch, confirmEnd = false)
+                if (observe(root, watch) && endedCall(watch) && store.grokBotReturnEnabled) showDashboard()
             }
         } finally {
             root.recycle()
         }
     }
 
-    private fun observe(root: AccessibilityNodeInfo, watch: Watch, confirmEnd: Boolean): Boolean {
+    private fun observe(root: AccessibilityNodeInfo, watch: Watch, endRequest: Request? = null): Boolean {
         val hangUpVisible = buttonPresence(root, watch.end, watch.appId)
-        if (hangUpVisible == false && (confirmEnd || GrokCallStatus.call?.startedAt != null) &&
-            (buttonPresence(root, watch.start, watch.appId) == true || hasLabel(root, FINISHED, watch.appId))
-        ) {
-            GrokCallStatus.ended(watch.key)
-            stopWatching()
-            return true
+        if (hangUpVisible == false && (endRequest != null || GrokCallStatus.call?.startedAt != null)) {
+            val finished = buttonPresence(root, watch.start, watch.appId) == true || hasLabel(root, FINISHED, watch.appId)
+            if (finished || (endRequest != null && confirmedDisappearance(root, watch, endRequest))) {
+                GrokCallStatus.ended(watch.key)
+                stopWatching()
+                return true
+            }
+        } else {
+            endRequest?.missingEndSince = null
         }
-        if (!confirmEnd && hangUpVisible == true && !hasLabel(root, DIALING, watch.appId) &&
+        if (endRequest == null && hangUpVisible == true && !hasLabel(root, DIALING, watch.appId) &&
             hasLabel(root, watch.connected, watch.appId)
         ) {
             GrokCallStatus.connected(watch.key)
@@ -206,7 +222,36 @@ class CallAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private fun confirmedDisappearance(root: AccessibilityNodeInfo, watch: Watch, request: Request): Boolean {
+        val sameScreen = request.clickWindow >= 0 && root.windowId == request.clickWindow &&
+            (watch.anchor.isEmpty() || hasLabel(root, watch.anchor, watch.appId))
+        if (!sameScreen || hasLabel(root, watch.connected, watch.appId) || hasLabel(root, DIALING, watch.appId)) {
+            request.missingEndSince = null
+            return false
+        }
+        val now = SystemClock.uptimeMillis()
+        val firstMissing = request.missingEndSince ?: now.also { request.missingEndSince = it }
+        return now - firstMissing >= END_SETTLE_MS
+    }
+
+    private fun notificationEnded(key: String) {
+        val request = pending
+        val endRequest = request?.takeIf { it.end && it.watch?.key == key }
+        if (request != null && endRequest == null) return
+        val watch = endRequest?.watch ?: watched?.takeIf { it.key == key } ?: return
+        val root = rootInActiveWindow
+        val foreground = root?.packageName?.toString()
+        root?.recycle()
+        stopWatching()
+        if (endRequest != null) {
+            endRequest.attempt?.result = "통화 종료 확인"
+            clearRequest()
+        }
+        if (foreground == watch.appId && (endRequest?.returnToDashboard ?: store.grokBotReturnEnabled)) showDashboard()
+    }
+
     private fun showDashboard() {
+        if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) return
         startActivity(Intent(this, MainActivity::class.java).addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
         ))
@@ -349,6 +394,8 @@ class CallAccessibilityService : AccessibilityService() {
         var seenTarget = false
         var navigated = false
         var clicked = false
+        var clickWindow = -1
+        var missingEndSince: Long? = null
     }
 
     companion object {
@@ -365,15 +412,22 @@ class CallAccessibilityService : AccessibilityService() {
         private const val POLL_MS = 300L
         private const val LOADING_POLL_MS = 800L
         private const val OBSERVE_MS = 1_500L
+        private const val END_SETTLE_MS = 850L
         private val SYSTEM_WINDOWS =
             setOf("com.android.systemui", "com.android.permissioncontroller", "com.google.android.permissioncontroller")
         private val DIALING = selectors("Calling | Calling… | Calling... | Connecting | Connecting… | Connecting... | 통화 연결 중 | 통화 연결 중… | 연결 중 | 연결 중…")
-        private val FINISHED = selectors("Voice chat failed | How was the call? | 음성 채팅에 실패했습니다 | 통화는 어땠나요?")
+        private val FINISHED = selectors(
+            "Voice chat failed | How was the call? | Voice chat ended | Call ended | 음성 채팅에 실패했습니다 | 통화는 어땠나요? | 통화가 종료되었습니다 | 통화가 종료됐어요",
+        )
         private var connected: CallAccessibilityService? = null
         internal var onReadyChanged: (() -> Unit)? = null
 
         internal val ready: Boolean
             get() = connected != null
+
+        internal fun onNotificationEnded(key: String) {
+            connected?.notificationEnded(key)
+        }
 
         internal fun connection(context: Context): Connection {
             if (ready) return Connection.READY
