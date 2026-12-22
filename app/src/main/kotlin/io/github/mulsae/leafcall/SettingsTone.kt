@@ -76,7 +76,8 @@ internal object SettingsTone {
                 if (sampleBitAt == 0) {
                     if (tone == 1) lastOne = index
                     if (tone == 0 && lastOne > 0 && index - lastOne <= BIT_SAMPLES) {
-                        sampleBitAt = index + BIT_SAMPLES + BIT_SAMPLES * 3 / 10
+                        // The detector uses the last 32 samples. Read late enough that its window is inside the bit.
+                        sampleBitAt = index + BIT_SAMPLES + BIT_SAMPLES * 7 / 16
                         bitIndex = 0
                         byte = 0
                     }
