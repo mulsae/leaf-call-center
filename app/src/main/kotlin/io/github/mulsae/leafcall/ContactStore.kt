@@ -15,6 +15,14 @@ internal class ContactStore(context: Context) {
         get() = prefs.getBoolean("BOT.return", false)
         set(value) { prefs.edit().putBoolean("BOT.return", value).apply() }
 
+    var showPrimaryGrokBot: Boolean
+        get() = prefs.getBoolean("BOT.showPrimary", true)
+        set(value) { prefs.edit().putBoolean("BOT.showPrimary", value).apply() }
+
+    var keepScreenOn: Boolean
+        get() = prefs.getBoolean("screen.keepOn", false)
+        set(value) { prefs.edit().putBoolean("screen.keepOn", value).apply() }
+
     fun contacts(): List<Contact> {
         val saved = prefs.getString("bots", "[]") ?: "[]"
         if (saved != cachedBots) {
@@ -25,7 +33,7 @@ internal class ContactStore(context: Context) {
     }
 
     private fun readContacts(serialized: String): List<Contact> = buildList {
-        add(Contact("primary", Contact.Provider.BOT, "Grok Bot"))
+        add(Contact(PRIMARY_BOT, Contact.Provider.BOT, "Grok Bot"))
         try {
             val saved = JSONArray(serialized)
             for (index in 0 until saved.length()) {
@@ -77,9 +85,13 @@ internal class ContactStore(context: Context) {
         }
     }
 
-    fun restore(bots: List<Contact>, rules: JSONObject, autoReturn: Boolean): Boolean {
+    fun restore(
+        bots: List<Contact>, rules: JSONObject, autoReturn: Boolean, showPrimary: Boolean?, keepOn: Boolean?,
+    ): Boolean {
         val edit = prefs.edit().putString("bots", encodeBots(bots).toString())
             .putBoolean("BOT.return", autoReturn)
+        if (showPrimary != null) edit.putBoolean("BOT.showPrimary", showPrimary)
+        if (keepOn != null) edit.putBoolean("screen.keepOn", keepOn)
         for ((key, limit) in backupRuleLimits) {
             edit.remove(key)
             (rules.opt(key) as? String)?.let { edit.putString(key, it.take(limit)) }
@@ -114,6 +126,7 @@ internal class ContactStore(context: Context) {
     private fun ruleKey(provider: Contact.Provider, field: String) = "${provider.name}.$field"
 
     companion object {
+        const val PRIMARY_BOT = "primary"
         private val backupRuleLimits = buildMap {
             for (provider in Contact.Provider.entries) {
                 for ((field, size) in mapOf("start" to 400, "end" to 400, "nav" to 120, "anchor" to 120)) {

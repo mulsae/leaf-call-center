@@ -38,6 +38,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import io.github.mulsae.leafcall.Contact.Provider
@@ -200,13 +201,16 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        page.keepScreenOn = store.keepScreenOn
         if (showingSettings) {
             timer.removeCallbacks(refreshStatus)
             hideThumbnails()
             renderSettings()
             return
         }
-        val contacts = store.contacts()
+        val contacts = if (store.showPrimaryGrokBot) store.contacts() else store.contacts().filterNot {
+            it.key == ContactStore.PRIMARY_BOT
+        }
         val installed = Provider.entries.distinctBy { it.appId }.filter(links::installed).mapTo(mutableSetOf()) { it.appId }
         val ready = CallAccessibilityService.ready
         val startable = if (ready) {
@@ -704,8 +708,15 @@ class MainActivity : Activity() {
         ))
         settingsGroup(settings, "연락처", listOf(
             settingRow(R.drawable.lucide_contact_round, "Grok Bot 연락처 편집", click = ::chooseBot),
+            settingRow(R.drawable.lucide_bot, "기본 Grok Bot 카드 표시", enabled = store.showPrimaryGrokBot, switch = true) {
+                store.showPrimaryGrokBot = !store.showPrimaryGrokBot
+            },
         ))
         settingsGroup(settings, "화면", listOf(
+            settingRow(R.drawable.lucide_clock, "화면 켜짐 유지", enabled = store.keepScreenOn, switch = true) {
+                store.keepScreenOn = !store.keepScreenOn
+                page.keepScreenOn = store.keepScreenOn
+            },
             settingRow(R.drawable.lucide_book_open, "전자잉크 설정 안내", click = ::inkSettings),
         ))
         settingsGroup(settings, "데이터", listOf(
@@ -741,7 +752,8 @@ class MainActivity : Activity() {
     }
 
     private fun settingRow(
-        symbol: Int, name: String, enabled: Boolean? = null, onLabel: String = "켜짐", click: () -> Unit,
+        symbol: Int, name: String, enabled: Boolean? = null, onLabel: String = "켜짐",
+        switch: Boolean = false, click: () -> Unit,
     ): View =
         LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -753,6 +765,18 @@ class MainActivity : Activity() {
                 setPadding(dp(7), dp(7), dp(7), dp(7))
             }
             addView(tile, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(11) })
+            if (switch) {
+                addView(Switch(context).apply {
+                    text = name
+                    setTextColor(INK)
+                    textSize = 16f
+                    typeface = Typeface.DEFAULT_BOLD
+                    minHeight = dp(44)
+                    isChecked = enabled == true
+                    setOnCheckedChangeListener { _, _ -> click() }
+                }, LinearLayout.LayoutParams(0, WRAP, 1f))
+                return@apply
+            }
             addView(label(name, 16, bold = true), LinearLayout.LayoutParams(0, WRAP, 1f))
             val state = enabled?.let { if (it) onLabel else "꺼짐" }
             if (enabled != null && state != null) {

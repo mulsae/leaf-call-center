@@ -1,32 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.mulsae.leafcall
 
-import java.util.zip.CRC32
+import java.security.MessageDigest
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 internal object SettingsTone {
     const val SAMPLE_RATE = 16_000
-    const val MAX_PAYLOAD = 4096
-    private const val BIT_SAMPLES = 20
-    private val magic = "BOTDIAL\u0001".toByteArray(Charsets.US_ASCII)
-    private val coefficients = doubleArrayOf(2 * cos(2 * PI * 2 / BIT_SAMPLES), 2 * cos(2 * PI * 3 / BIT_SAMPLES))
+    const val MAX_FRAME_SIZE = 128
+    private const val BIT_SAMPLES = 40
+    private const val CHECKSUM_BYTES = 16
+    private val magic = "BOTDIAL\u0002".toByteArray(Charsets.US_ASCII)
+    private val coefficients = DoubleArray(2) { bit -> 2 * cos(2 * PI * (4 + 2 * bit) / BIT_SAMPLES) }
     private val waves = Array(2) { bit ->
-        ShortArray(BIT_SAMPLES) { index -> (10_000 * sin(2 * PI * (bit + 2) * index / BIT_SAMPLES)).toInt().toShort() }
+        ShortArray(BIT_SAMPLES) { index ->
+            (10_000 * sin(2 * PI * (4 + 2 * bit) * index / BIT_SAMPLES)).toInt().toShort()
+        }
     }
 
     // Two tones at 1600 and 2400 Hz. Each byte has a start bit, eight data bits, and a stop bit.
     fun encode(payload: ByteArray): ShortArray {
-        require(payload.size in 1..MAX_PAYLOAD)
-        val crc = CRC32().apply { update(payload) }.value
-        val packet = ByteArray(8) { 0x55 } + magic +
-            byteArrayOf((payload.size shr 8).toByte(), payload.size.toByte()) + payload +
-            ByteArray(4) { (crc shr (24 - it * 8)).toByte() }
+        require(payload.size in 1..MAX_FRAME_SIZE)
+        val packet = ByteArray(10) { 0x55 } + magic +
+            byteArrayOf((payload.size shr 8).toByte(), payload.size.toByte()) + payload + checksum(payload, payload.size)
         val leader = 32
-        val silence = SAMPLE_RATE / 3
-        val audio = ShortArray(silence * 2 + (leader + packet.size * 10) * BIT_SAMPLES)
-        var offset = silence
+        val leadIn = SAMPLE_RATE * 3 / 8
+        val tail = SAMPLE_RATE / 32
+        val audio = ShortArray(leadIn + tail + (leader + packet.size * 10) * BIT_SAMPLES)
+        var offset = leadIn
         fun bit(value: Int) {
             waves[value].copyInto(audio, offset)
             offset += BIT_SAMPLES
@@ -40,11 +42,15 @@ internal object SettingsTone {
         return audio
     }
 
+    private fun checksum(bytes: ByteArray, size: Int): ByteArray =
+        MessageDigest.getInstance("SHA-256").apply { update(bytes, 0, size) }.digest().copyOf(CHECKSUM_BYTES)
+
     class Decoder {
         private val window = ShortArray(BIT_SAMPLES)
         private val packet = Packet()
         private var position = 0
         private var index = 0
+        private var lastTone = 0
         private var lastOne = 0
         private var sampleBitAt = 0
         private var bitIndex = 0
@@ -57,10 +63,16 @@ internal object SettingsTone {
                 index++
                 if (index < BIT_SAMPLES || index % 2 != 0 || index < sampleBitAt) continue
                 val tone = detect()
+                if (tone >= 0) {
+                    lastTone = index
+                } else if (lastTone > 0 && index - lastTone > BIT_SAMPLES * 12) {
+                    packet.reset()
+                    lastTone = 0
+                }
                 if (sampleBitAt == 0) {
                     if (tone == 1) lastOne = index
                     if (tone == 0 && lastOne > 0 && index - lastOne <= BIT_SAMPLES) {
-                        sampleBitAt = index + BIT_SAMPLES + 6
+                        sampleBitAt = index + BIT_SAMPLES + BIT_SAMPLES * 3 / 10
                         bitIndex = 0
                         byte = 0
                     }
@@ -100,7 +112,7 @@ internal object SettingsTone {
             }
             val lowPower = low * low + lowBefore * lowBefore - coefficients[0] * low * lowBefore
             val highPower = high * high + highBefore * highBefore - coefficients[1] * high * highBefore
-            val floor = maxOf(200_000.0, energy * 2.4)
+            val floor = maxOf(800_000.0, energy * 4.8)
             return when {
                 lowPower > floor && lowPower > 1.35 * highPower -> 0
                 highPower > floor && highPower > 1.35 * lowPower -> 1
@@ -127,12 +139,11 @@ internal object SettingsTone {
             if (bytes != null) {
                 bytes[position++] = value.toByte()
                 if (position < bytes.size) return null
-                val bodySize = bytes.size - 4
-                var expected = 0L
-                for (index in bodySize until bytes.size) expected = (expected shl 8) or (bytes[index].toLong() and 255)
-                val actual = CRC32().apply { update(bytes, 0, bodySize) }.value
+                val bodySize = bytes.size - CHECKSUM_BYTES
+                val expected = bytes.copyOfRange(bodySize, bytes.size)
+                val actual = checksum(bytes, bodySize)
                 reset()
-                return if (actual == expected) bytes.copyOf(bodySize) else null
+                return if (MessageDigest.isEqual(actual, expected)) bytes.copyOf(bodySize) else null
             }
             when {
                 prefix < magic.size -> {
@@ -144,7 +155,7 @@ internal object SettingsTone {
                 }
                 else -> {
                     size += value
-                    if (size in 1..MAX_PAYLOAD) data = ByteArray(size + 4) else reset()
+                    if (size in 1..MAX_FRAME_SIZE) data = ByteArray(size + CHECKSUM_BYTES) else reset()
                 }
             }
             return null

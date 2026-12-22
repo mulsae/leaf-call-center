@@ -19,6 +19,7 @@ class CallAccessibilityService : AccessibilityService() {
     private val observeTask = Runnable(::observeForegroundCall)
     private var pending: Request? = null
     private var watched: Watch? = null
+    private var nextPollAt = Long.MAX_VALUE
 
     override fun onServiceConnected() {
         connected = this
@@ -26,10 +27,16 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val appId = event?.packageName?.toString() ?: return
+        val request = pending
+        if (request != null) {
+            if (appId == request.appId) {
+                schedulePoll(maxOf(SystemClock.uptimeMillis() + 100L, request.lastPollAt + POLL_MS))
+            }
+            return
+        }
         val watch = watched ?: return
-        if (pending == null && event?.packageName?.toString() == watch.appId &&
-            !handler.hasCallbacks(observeTask)
-        ) {
+        if (appId == watch.appId && !handler.hasCallbacks(observeTask)) {
             handler.postDelayed(observeTask, OBSERVE_MS)
         }
     }
@@ -60,6 +67,7 @@ class CallAccessibilityService : AccessibilityService() {
             GrokCallStatus.uncertain(watch.key)
         }
         pending = null
+        nextPollAt = Long.MAX_VALUE
         handler.removeCallbacks(pollTask)
     }
 
@@ -70,7 +78,9 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     private fun poll() {
+        nextPollAt = Long.MAX_VALUE
         val request = pending ?: return
+        request.lastPollAt = SystemClock.uptimeMillis()
         if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) {
             clearRequest("기기 잠김")
             return
@@ -108,9 +118,9 @@ class CallAccessibilityService : AccessibilityService() {
                     request.clicked = true
                     request.attempt?.result = "버튼 누름 · 상태 확인 중"
                     if (!request.end) watched = watch
-                    request.deadline = SystemClock.uptimeMillis() + WAIT_MS
+                    request.deadline = SystemClock.uptimeMillis() + STATUS_WAIT_MS
                 }
-            } else if (request.seenTarget && foreground != null) {
+            } else if (request.seenTarget && foreground != null && foreground !in SYSTEM_WINDOWS) {
                 clearRequest("다른 화면으로 이동")
                 return
             }
@@ -119,18 +129,29 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         if (SystemClock.uptimeMillis() >= request.deadline) {
-            if (inTarget && !request.clicked) {
-                val message = if (request.end) {
-                    "끊기 버튼을 찾지 못했어요. 공식 앱에서 통화를 확인하세요."
-                } else {
-                    "통화 버튼을 찾지 못했어요. 공식 앱에서 직접 누르세요."
+            if (request.clicked) {
+                clearRequest("제한 시간 안에 통화 상태 미확인")
+            } else {
+                val reason = when {
+                    !request.seenTarget -> "공식 앱 화면이 열리지 않았어요."
+                    !request.buttonScreenReady && request.needsChat -> "등록한 채팅방 화면을 확인하지 못했어요."
+                    request.end -> "끊기 버튼을 찾지 못했어요. 공식 앱에서 통화를 확인하세요."
+                    else -> "통화 버튼을 찾지 못했어요. 공식 앱에서 직접 누르세요."
                 }
-                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+                clearRequest(reason)
             }
-            clearRequest("제한 시간 안에 버튼 실행 실패")
         } else {
-            handler.postDelayed(pollTask, POLL_MS)
+            val interval = if (request.end || request.buttonScreenReady || request.clicked) POLL_MS else LOADING_POLL_MS
+            schedulePoll(minOf(request.deadline, SystemClock.uptimeMillis() + interval))
         }
+    }
+
+    private fun schedulePoll(at: Long) {
+        if (at >= nextPollAt) return
+        handler.removeCallbacks(pollTask)
+        nextPollAt = at
+        handler.postAtTime(pollTask, at)
     }
 
     private fun observeForegroundCall() {
@@ -179,6 +200,14 @@ class CallAccessibilityService : AccessibilityService() {
             hasLabel(root, request.anchor, request.appId)
         }
         if (request.anchor.isNotEmpty()) request.attempt?.anchorMatched = anchored
+        if (request.needsChat && anchored != request.buttonScreenReady) {
+            request.buttonScreenReady = anchored
+            request.deadline = if (anchored) {
+                minOf(SystemClock.uptimeMillis(), request.openDeadline) + BUTTON_WAIT_MS
+            } else {
+                request.openDeadline
+            }
+        }
         if (anchored && clickOnlyMatch(root, request.button, request.appId, request.attempt)) return true
         if (!request.navigated && request.navigation.isNotEmpty()) {
             request.navigated = clickOnlyMatch(root, request.navigation, request.appId)
@@ -293,16 +322,25 @@ class CallAccessibilityService : AccessibilityService() {
         val button = selectors(button)
         val navigation = selectors(navigation)
         val anchor = selectors(anchor)
-        var deadline = SystemClock.uptimeMillis() + WAIT_MS
+        val needsChat = this.anchor.isNotEmpty() || this.navigation.isNotEmpty()
+        val openDeadline = SystemClock.uptimeMillis() + if (end) BUTTON_WAIT_MS else CHAT_WAIT_MS
+        var deadline = openDeadline
+        var lastPollAt = 0L
+        var buttonScreenReady = false
         var seenTarget = false
         var navigated = false
         var clicked = false
     }
 
     companion object {
-        private const val WAIT_MS = 9_000L
+        private const val CHAT_WAIT_MS = 60_000L
+        private const val BUTTON_WAIT_MS = 18_000L
+        private const val STATUS_WAIT_MS = 18_000L
         private const val POLL_MS = 300L
+        private const val LOADING_POLL_MS = 800L
         private const val OBSERVE_MS = 1_500L
+        private val SYSTEM_WINDOWS =
+            setOf("com.android.systemui", "com.android.permissioncontroller", "com.google.android.permissioncontroller")
         private val DIALING = selectors("Calling | Calling… | Calling... | Connecting | Connecting… | Connecting... | 통화 연결 중 | 통화 연결 중… | 연결 중 | 연결 중…")
         private val FINISHED = selectors("Voice chat failed | How was the call? | 음성 채팅에 실패했습니다 | 통화는 어땠나요?")
         private var connected: CallAccessibilityService? = null
@@ -338,7 +376,7 @@ class CallAccessibilityService : AccessibilityService() {
             }
             attempt?.result = "화면 확인 중"
             service.pending = Request(appId, button, navigation, anchor, end, watch, returnToDashboard, attempt)
-            service.handler.postDelayed(service.pollTask, POLL_MS)
+            service.schedulePoll(SystemClock.uptimeMillis() + POLL_MS)
         }
 
         private fun selectors(rule: String): Set<String> =

@@ -16,11 +16,16 @@ internal class BotBackup(context: Context) {
     private val resolver = context.contentResolver
     private val store = ContactStore(context)
 
-    data class Settings(val bots: List<Contact>, val rules: JSONObject, val autoReturn: Boolean)
+    data class Settings(
+        val bots: List<Contact>, val rules: JSONObject, val autoReturn: Boolean, val showPrimary: Boolean?,
+        val keepScreenOn: Boolean?,
+    )
 
     private fun snapshot(): ByteArray =
         JSONObject().put("version", 1).put("bots", ContactStore.encodeBots(store.bots()))
             .put("rules", store.backupRules()).put("autoReturn", store.grokBotReturnEnabled)
+            .put("showPrimary", store.showPrimaryGrokBot)
+            .put("keepScreenOn", store.keepScreenOn)
             .toString().toByteArray(Charsets.UTF_8).also { require(it.size <= MAX_BYTES) }
 
     fun export(uri: Uri) {
@@ -51,7 +56,7 @@ internal class BotBackup(context: Context) {
             val key = if (current == null || current.botId == bot.botId) bot.key else UUID.randomUUID().toString()
             merged.putIfAbsent(key, bot.copy(key = key))
         }
-        if (!store.restore(merged.values.toList(), settings.rules, settings.autoReturn)) {
+        if (!store.restore(merged.values.toList(), settings.rules, settings.autoReturn, settings.showPrimary, settings.keepScreenOn)) {
             throw IOException("Could not save restored settings")
         }
         return merged.size - existing.size
@@ -76,7 +81,7 @@ internal class BotBackup(context: Context) {
         val metadata = JSONObject(json)
         require(metadata.getInt("version") == 1)
         val entries = metadata.getJSONArray("bots")
-        val usedKeys = Contact.Provider.entries.mapTo(mutableSetOf("primary")) { it.name }
+        val usedKeys = Contact.Provider.entries.mapTo(mutableSetOf(ContactStore.PRIMARY_BOT)) { it.name }
         val bots = List(entries.length()) { index ->
             val item = entries.getJSONObject(index)
             val key = item.getString("key")
@@ -87,7 +92,8 @@ internal class BotBackup(context: Context) {
             require(name.length in 1..45 && KEY.matches(id) && anchor.length <= 120)
             Contact(key, Contact.Provider.BOT, name, id, anchor, item.optBoolean("favorite"))
         }
-        return Settings(bots, metadata.getJSONObject("rules"), metadata.getBoolean("autoReturn"))
+        return Settings(bots, metadata.getJSONObject("rules"), metadata.getBoolean("autoReturn"),
+            metadata.opt("showPrimary") as? Boolean, metadata.opt("keepScreenOn") as? Boolean)
     }
 
     private fun readLimited(input: InputStream): ByteArray {
