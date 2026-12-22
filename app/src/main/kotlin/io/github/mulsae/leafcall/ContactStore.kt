@@ -8,15 +8,26 @@ import org.json.JSONObject
 
 internal class ContactStore(context: Context) {
     private val prefs = context.getSharedPreferences("contacts", Context.MODE_PRIVATE)
+    private var cachedBots: String? = null
+    private var cachedContacts: List<Contact> = emptyList()
 
     var grokBotReturnEnabled: Boolean
         get() = prefs.getBoolean("BOT.return", false)
         set(value) { prefs.edit().putBoolean("BOT.return", value).apply() }
 
-    fun contacts(): List<Contact> = buildList {
+    fun contacts(): List<Contact> {
+        val saved = prefs.getString("bots", "[]") ?: "[]"
+        if (saved != cachedBots) {
+            cachedContacts = readContacts(saved)
+            cachedBots = saved
+        }
+        return cachedContacts
+    }
+
+    private fun readContacts(serialized: String): List<Contact> = buildList {
         add(Contact("primary", Contact.Provider.BOT, "Grok Bot"))
         try {
-            val saved = JSONArray(prefs.getString("bots", "[]"))
+            val saved = JSONArray(serialized)
             for (index in 0 until saved.length()) {
                 val row = saved.optJSONObject(index) ?: continue
                 val key = row.optString("key")

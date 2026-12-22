@@ -19,19 +19,21 @@ internal class BotAvatars(private val context: Context) {
         return if (file.isFile) BitmapFactory.decodeFile(file.path)?.let(::square) else null
     }
 
+    fun readThumbnail(key: String, edge: Int): Bitmap? {
+        val file = file(key)?.takeIf(File::isFile) ?: return null
+        return try {
+            square(decode(ImageDecoder.createSource(file), edge))
+        } catch (_: IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
     fun save(key: String, uri: Uri): Boolean {
         val file = file(key) ?: return false
         return try {
-            val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, image, _ ->
-                val size = image.size
-                val scale = minOf(1.0, MAX_DECODE_EDGE.toDouble() / maxOf(size.width, size.height))
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                decoder.setTargetSize(
-                    (size.width * scale).roundToInt().coerceAtLeast(1),
-                    (size.height * scale).roundToInt().coerceAtLeast(1),
-                )
-            }
-            val bitmap = square(decoded)
+            val bitmap = square(decode(ImageDecoder.createSource(context.contentResolver, uri), MAX_DECODE_EDGE))
             try {
                 directory.mkdirs()
                 val atomic = AtomicFile(file)
@@ -62,6 +64,19 @@ internal class BotAvatars(private val context: Context) {
         val file = file(key) ?: return false
         return !file.exists() || file.delete()
     }
+
+    private fun decode(source: ImageDecoder.Source, maxEdge: Int): Bitmap =
+        ImageDecoder.decodeBitmap(source) { decoder, image, _ ->
+            val size = image.size
+            val scale = minOf(1.0, maxEdge.toDouble() / maxOf(size.width, size.height))
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            if (scale < 1.0) {
+                decoder.setTargetSize(
+                    (size.width * scale).roundToInt().coerceAtLeast(1),
+                    (size.height * scale).roundToInt().coerceAtLeast(1),
+                )
+            }
+        }
 
     private fun square(bitmap: Bitmap): Bitmap {
         val edge = minOf(bitmap.width, bitmap.height)

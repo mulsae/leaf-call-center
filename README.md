@@ -24,7 +24,7 @@ BOOX Leaf 1세대를 위한 흑백 AI 통화 대시보드. Grok Bot 연락처, C
 
 ## 설치하고 사용하기
 
-1. Releases의 버전이 적힌 APK(예: `bot-dial-v0.6.2.apk`)를 BOOX에 옮겨 파일 관리자에서 설치합니다. 설치한 버전은 앱의 **설정** 맨 아래에서 확인할 수 있습니다. Android가 요청하면 파일을 연 앱에 앱 설치를 허용합니다.
+1. Releases의 버전이 적힌 APK(예: `bot-dial-v0.6.3.apk`)를 BOOX에 옮겨 파일 관리자에서 설치합니다. 설치한 버전은 앱의 **설정** 맨 아래에서 확인할 수 있습니다. Android가 요청하면 파일을 연 앱에 앱 설치를 허용합니다.
 2. Grok Bot의 Android 공유 메뉴에서 **봇다이얼에 Grok Bot 추가**를 선택하면, 링크에서 읽은 봇 ID가 입력된 등록 화면이 열립니다. **공유 → 링크 복사**가 보이는 경우 대시보드의 **봇 추가**에 붙여넣거나 ID를 직접 입력해도 됩니다. 카드 표시 이름을 입력하고 저장하세요.
 3. 자동으로 통화 버튼을 누르는 기능이 필요하면 **설정 → 접근성 설정**에서 **봇다이얼 통화 버튼** 서비스를 켭니다. 접근성을 끈 상태에서도 바로가기를 사용할 수 있습니다.
 4. Grok Bot 연락처와 Dot에서 자동 시작을 쓰려면 공식 채팅 화면에 표시되는 이름을 등록합니다. Dot은 **설정 → 통화 버튼 이름 편집 → ChatGPT Dot**에서 먼저 누를 탭 이름도 지정할 수 있습니다.
@@ -50,6 +50,8 @@ Grok Bot 바로가기는 Android 앱의 `grokbot://app/v1/agent?id=…` 링크�
 
 대시보드는 고대비 흑백, 큰 터치 영역, 정적인 카드로 구성했습니다. 글꼴 배율이 높거나 가로폭이 좁으면 한 열로 표시합니다. Leaf에서 대시보드는 일반 새로 고침 모드를 사용하고, 공식 앱의 가독성은 **E Ink Center → 앱 최적화**에서 글자 굵기, 밝은 배경, 앱별 새로 고침으로 조정할 수 있습니다. [Leaf E Ink Center 설명서](https://onyxboox.com/files/manuals/BOOX_Leaf_User_Manual_%2820211126%29.pdf#page=12) · [BOOX 앱 최적화 도움말](https://booxsupport.zendesk.com/hc/en-us/articles/10701299044372-App-Optimization)
 
+카드와 통화 화면의 얼굴 사진은 화면에 보일 때 작은 썸네일로 불러옵니다. 연락처와 공식 앱 연결 상태가 같으면, 통화나 설정에서 돌아올 때 카드와 스크롤 위치를 재사용합니다.
+
 다른 앱의 화면을 포함하는 Android Activity Embedding은 Android 13부터 가능하며, 대상 앱의 허용이 필요합니다. 이 프로젝트는 공식 앱으로 전환하고 웹 연결은 기기의 브라우저에서 처리합니다. 공개 음성 API를 쓰면 전자잉크 전용 통화 화면을 만들 수 있습니다. Dot이나 Grok Bot 계정의 기존 세션을 여는 기능은 해당 제품의 별도 연동이 필요합니다. [Android Activity Embedding](https://developer.android.com/develop/ui/views/layout/activity-embedding)
 
 ## 소스에서 빌드
@@ -61,7 +63,7 @@ sdkmanager "platforms;android-35" "build-tools;35.0.0"
 export ANDROID_SDK_ROOT=/path/to/android-sdk
 export KOTLIN_HOME=/path/to/kotlinc
 ./build.sh
-adb install -r dist/bot-dial-v0.6.2-debug.apk
+adb install -r dist/bot-dial-v0.6.3-debug.apk
 ```
 
 개인 서명 키를 쓰려면 `LEAF_KEYSTORE`, `LEAF_KEY_PASS_FILE`을 설정하세요. 키의 별칭은 기본 `leaf-call-center`이며 `LEAF_KEY_ALIAS`로 지정할 수 있습니다. 배포 APK를 자체 빌드로 교체하려면 Android의 서명 확인에 따라 기존 설치를 먼저 제거해야 할 수 있습니다. 제거하면 로컬 설정도 삭제됩니다.

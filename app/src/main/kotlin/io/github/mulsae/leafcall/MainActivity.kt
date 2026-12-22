@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -43,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var store: ContactStore
     private lateinit var links: AppLinks
     private lateinit var avatars: BotAvatars
+    private lateinit var thumbnails: AvatarThumbnails
     private lateinit var shortcuts: BotShortcuts
     private var pickingAvatarFor: String? = null
     private var avatarImporting = false
@@ -53,14 +55,29 @@ class MainActivity : Activity() {
     private var displayedCall: String? = null
     private val timer = Handler(Looper.getMainLooper())
     private val refreshStatus = Runnable(::updateStatus)
+    private val refreshThumbnails = Runnable(::updateThumbnails)
+    private val avatarBounds = Rect()
+    private val cardAvatars = linkedMapOf<View, AvatarThumbnails.Target>()
+    private var recentAvatar: Pair<View, AvatarThumbnails.Target>? = null
+    private val grayscale = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
     private lateinit var page: FrameLayout
+    private lateinit var recentHost: LinearLayout
     private var scroll: ScrollView? = null
+    private var dashboardCards: DashboardCards? = null
+    private var dashboardRecent: DashboardRecent? = null
     private var settingsScroll: ScrollView? = null
     private var showingSettings = false
     private var savedDashboardOffset = 0
     private var savedSettingsOffset = 0
     private var settingsBackCallback: OnBackInvokedCallback? = null
-    private var twoColumns = false
+    private var resumed = false
+
+    private data class DashboardCards(
+        val contacts: List<Contact>, val installed: Set<String>, val callable: Set<String>, val width: Int,
+        val twoColumns: Boolean,
+    )
+
+    private data class DashboardRecent(val contact: Contact, val canHangUp: Boolean)
 
     @Suppress("DEPRECATION") // The View layout also supports Android 11–14.
     override fun onCreate(state: Bundle?) {
@@ -68,6 +85,7 @@ class MainActivity : Activity() {
         store = ContactStore(this)
         links = AppLinks(this)
         avatars = BotAvatars(applicationContext)
+        thumbnails = AvatarThumbnails(avatars, dp(64).coerceIn(1, 128))
         shortcuts = BotShortcuts(this, avatars)
         pickingAvatarFor = state?.getString("pickingAvatarFor")
         showingSettings = state?.getBoolean("showingSettings") == true
@@ -89,6 +107,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         CallAccessibilityService.cancel()
         CallAccessibilityService.onReadyChanged = ::render
         GrokCallStatus.onChanged = ::updateStatus
@@ -123,9 +142,11 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        resumed = false
         CallAccessibilityService.onReadyChanged = null
         GrokCallStatus.onChanged = null
         timer.removeCallbacks(refreshStatus)
+        hideThumbnails()
         super.onPause()
     }
 
@@ -144,66 +165,114 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        thumbnails.close()
         if (Build.VERSION.SDK_INT >= 33) {
             settingsBackCallback?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
         }
         super.onDestroy()
     }
 
+    @Suppress("DEPRECATION") // Android 10 reports memory pressure through ComponentCallbacks2.
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) thumbnails.trim()
+    }
+
     private fun render() {
-        timer.removeCallbacks(refreshStatus)
-        recentTitle = null
-        statusView = null
-        elapsedView = null
-        hangUpView = null
-        displayedCall = null
         if (showingSettings) {
+            timer.removeCallbacks(refreshStatus)
+            hideThumbnails()
             renderSettings()
             return
         }
-        val previousOffset = scroll?.scrollY ?: savedDashboardOffset
+        val contacts = store.contacts()
+        val installed = Provider.entries.distinctBy { it.appId }.filter(links::installed).mapTo(mutableSetOf()) { it.appId }
+        val ready = CallAccessibilityService.ready
+        val startable = if (ready) {
+            Provider.entries.filterTo(mutableSetOf()) { it.appId in installed && startRule(it).isNotBlank() }
+        } else emptySet()
+        val callable = contacts.filter { it.provider in startable && hasRequiredAnchor(it) }
+            .mapTo(mutableSetOf()) { it.key }
         val configuration = resources.configuration
         val width = configuration.screenWidthDp
-        twoColumns = width >= 342 && configuration.fontScale <= 1.25f
-        page.removeAllViews()
+        val cards = DashboardCards(contacts, installed, callable, width, width >= 342 && configuration.fontScale <= 1.25f)
+        val rebuild = cards != dashboardCards
+        if (rebuild) {
+            buildDashboard(cards)
+            dashboardCards = cards
+        }
+
+        val recent = store.recent()?.takeIf { it.provider.appId in installed }?.let { contact ->
+            DashboardRecent(contact, contact.provider == Provider.BOT && ready && endRule(Provider.BOT).isNotBlank())
+        }
+        if (rebuild || recent != dashboardRecent) renderRecent(recent)
+        val scroller = checkNotNull(scroll)
+        if (scroller.parent != page) {
+            page.removeAllViews()
+            page.addView(scroller)
+        }
+        updateStatus()
+        updateThumbnails()
+    }
+
+    private fun buildDashboard(cards: DashboardCards) {
+        val previousOffset = scroll?.scrollY ?: savedDashboardOffset
+        hideThumbnails()
+        cardAvatars.clear()
         val scroller = ScrollView(this).apply {
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
+            setOnScrollChangeListener { _, _, _, _, _ -> queueThumbnails() }
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> queueThumbnails() }
         }
         scroll = scroller
-        page.addView(scroller)
 
         val centered = FrameLayout(this)
         scroller.addView(centered)
         val content = column().apply { setPadding(dp(22), dp(20), dp(22), dp(24)) }
         centered.addView(content, FrameLayout.LayoutParams(
-            if (width > 650) dp(650) else MATCH,
+            if (cards.width > 650) dp(650) else MATCH,
             WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL,
         ))
 
         content.addView(header())
-        val recent = store.recent()
-        if (recent != null && links.installed(recent.provider)) {
-            content.gap(18)
-            content.addView(recentPanel(recent))
-        }
+        recentHost = column()
+        content.addView(recentHost)
 
         val bots = mutableListOf<View>()
         val assistants = mutableListOf<View>()
         val chats = mutableListOf<View>()
-        for (contact in store.contacts()) {
+        for (contact in cards.contacts) {
+            val card = contactCard(contact, contact.provider.appId in cards.installed, contact.key in cards.callable)
             when (contact.provider) {
-                Provider.BOT -> bots.add(contactCard(contact))
-                Provider.DOT, Provider.DUET -> assistants.add(contactCard(contact))
-                else -> chats.add(contactCard(contact))
+                Provider.BOT -> bots.add(card)
+                Provider.DOT, Provider.DUET -> assistants.add(card)
+                else -> chats.add(card)
             }
         }
-        bots.add(card(R.drawable.lucide_plus, "봇 추가", "내 Grok Bot 연결") { editBot(null) })
-        section(content, "Grok Bot", bots)
-        section(content, "개인 에이전트", assistants)
-        section(content, "일반 음성 대화", chats)
-        scroller.post { scroller.scrollTo(0, previousOffset) }
-        updateStatus()
+        bots.add(card(defaultAvatar(R.drawable.lucide_plus), "봇 추가", "내 Grok Bot 연결") { editBot(null) })
+        section(content, "Grok Bot", bots, cards.twoColumns)
+        section(content, "개인 에이전트", assistants, cards.twoColumns)
+        section(content, "일반 음성 대화", chats, cards.twoColumns)
+        scroller.post {
+            scroller.scrollTo(0, previousOffset)
+            queueThumbnails()
+        }
+    }
+
+    private fun renderRecent(recent: DashboardRecent?) {
+        dashboardRecent = recent
+        recentTitle = null
+        statusView = null
+        elapsedView = null
+        hangUpView = null
+        displayedCall = null
+        recentAvatar = null
+        recentHost.removeAllViews()
+        if (recent != null) {
+            recentHost.gap(18)
+            recentHost.addView(recentPanel(recent.contact, recent.canHangUp))
+        }
     }
 
     private fun header(): View = LinearLayout(this).apply {
@@ -214,7 +283,7 @@ class MainActivity : Activity() {
         addView(action("설정", R.drawable.lucide_settings, click = ::openSettings))
     }
 
-    private fun section(parent: LinearLayout, title: String, items: List<View>) {
+    private fun section(parent: LinearLayout, title: String, items: List<View>, twoColumns: Boolean) {
         parent.gap(22)
         parent.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -234,7 +303,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun recentPanel(contact: Contact): View = column().apply {
+    private fun recentPanel(contact: Contact, canHangUp: Boolean): View = column().apply {
         background = box(INK, INK, 0, 14)
         setPadding(dp(14), dp(12), dp(14), dp(12))
         val sectionLabel = label("최근에 연 앱", 14, PAPER, bold = true).apply {
@@ -246,7 +315,8 @@ class MainActivity : Activity() {
         gap(8)
         addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(avatar(contact, onDark = true), LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(12) })
+            addView(dashboardAvatar(contact, onDark = true),
+                LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(12) })
             addView(column().apply {
                 addView(label(contact.name, 22, PAPER, bold = true))
                 if (contact.provider == Provider.BOT) {
@@ -272,7 +342,7 @@ class MainActivity : Activity() {
             addView(action("돌아가기", R.drawable.lucide_external_link, foreground = PAPER, surface = INK) {
                 launch(contact, startCall = false)
             })
-            if (contact.provider == Provider.BOT && CallAccessibilityService.ready && endRule(contact.provider).isNotBlank()) {
+            if (canHangUp) {
                 val hangUp = action("끊기", R.drawable.lucide_phone_off) { endCall(contact) }.apply {
                     visibility = View.GONE
                 }
@@ -283,22 +353,20 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun contactCard(contact: Contact): View {
+    private fun contactCard(contact: Contact, installed: Boolean, callable: Boolean): View {
         val provider = contact.provider
-        val installed = links.installed(provider)
         val (detail, detailIcon) = when {
             !installed && provider.web.isEmpty() -> "Play 스토어" to R.drawable.lucide_download
             !installed -> "웹에서 열기" to R.drawable.lucide_external_link
             provider == Provider.DUET -> "Duet 열기" to R.drawable.lucide_external_link
-            canStart(contact) && CallAccessibilityService.ready -> "통화 시작" to R.drawable.lucide_phone
+            callable -> "통화 시작" to R.drawable.lucide_phone
             provider == Provider.BOT && contact.botId.isEmpty() -> "봇 목록 열기" to R.drawable.lucide_external_link
             provider == Provider.BOT -> "봇 채팅 열기" to R.drawable.lucide_message_circle
             provider == Provider.DOT -> "앱에서 Dot 열기" to R.drawable.lucide_external_link
             else -> "앱에서 음성 모드 열기" to R.drawable.lucide_mic
         }
         val edit: (() -> Unit)? = if (contact.botId.isNotEmpty()) ({ manageBot(contact) }) else null
-        val face = if (provider == Provider.BOT) avatars.read(contact.key) else null
-        return card(providerIcon(provider), contact.name, detail, detailIcon, face, edit) {
+        return card(dashboardAvatar(contact), contact.name, detail, detailIcon, edit) {
             launch(contact, startCall = true)
         }
     }
@@ -312,10 +380,13 @@ class MainActivity : Activity() {
         Provider.CLAUDE -> R.drawable.lucide_mic
     }
 
-    private fun canStart(contact: Contact): Boolean {
+    private fun canStart(contact: Contact): Boolean =
+        startRule(contact.provider).isNotBlank() && hasRequiredAnchor(contact)
+
+    private fun hasRequiredAnchor(contact: Contact): Boolean {
         val provider = contact.provider
         val needsAnchor = provider == Provider.BOT || provider == Provider.DOT
-        return startRule(provider).isNotBlank() && (!needsAnchor || anchor(contact).isNotBlank())
+        return !needsAnchor || anchor(contact).isNotBlank()
     }
 
     private fun startRule(provider: Provider) = store.rule(provider, "start", provider.start)
@@ -329,8 +400,9 @@ class MainActivity : Activity() {
         } else null
 
     private fun updateStatus() {
-        val view = statusView ?: return
         timer.removeCallbacks(refreshStatus)
+        if (showingSettings || !resumed) return
+        val view = statusView ?: return
         val call = GrokCallStatus.call?.takeIf { it.key == displayedCall }
         val title = if (call == null) "최근에 연 앱" else "통화 상태"
         recentTitle?.let {
@@ -441,14 +513,14 @@ class MainActivity : Activity() {
         provider == Provider.BOT && store.grokBotReturnEnabled
 
     private fun card(
-        symbol: Int, name: String, detail: String, detailIcon: Int? = null, photo: Bitmap? = null,
+        avatar: View, name: String, detail: String, detailIcon: Int? = null,
         edit: (() -> Unit)? = null, click: () -> Unit,
     ): View = column().apply {
         minimumHeight = dp(126)
         setPadding(dp(12), dp(11), dp(12), dp(11))
         background = selectable(PAPER, SURFACE, INK, 12)
         val size = if (edit != null) 52 else 43
-        addView(avatarMark(symbol, photo), LinearLayout.LayoutParams(dp(size), dp(size)))
+        addView(avatar, LinearLayout.LayoutParams(dp(size), dp(size)))
         gap(7)
         addView(label(name, 17, bold = true).apply {
             maxLines = 2
@@ -472,8 +544,6 @@ class MainActivity : Activity() {
     }
 
     private fun openSettings() {
-        savedDashboardOffset = scroll?.scrollY ?: savedDashboardOffset
-        scroll = null
         showingSettings = true
         syncBackCallback()
         render()
@@ -697,7 +767,9 @@ class MainActivity : Activity() {
     private fun avatarSettings(contact: Contact) {
         val photo = avatars.read(contact.key)
         val content = form().apply {
-            addView(avatarMark(providerIcon(contact.provider), photo, iconSize = 52),
+            val preview = if (photo == null) defaultAvatar(providerIcon(contact.provider), iconSize = 52)
+                else photoView().apply { setImageBitmap(photo) }
+            addView(preview,
                 LinearLayout.LayoutParams(dp(108), dp(108)).apply { gravity = Gravity.CENTER_HORIZONTAL })
             gap(12)
             addView(label("기기에 저장된 사진을 봇 카드와 통화 화면에 표시해요.", 15, MUTED))
@@ -709,6 +781,7 @@ class MainActivity : Activity() {
         if (photo != null) {
             dialog.setNeutralButton("기본 아이콘") { _, _ ->
                 if (!avatarImporting && avatars.remove(contact.key)) {
+                    thumbnails.invalidate(contact.key)
                     shortcuts.update(contact)
                     render()
                 }
@@ -717,26 +790,58 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun avatar(contact: Contact, onDark: Boolean = false): View =
-        avatarMark(providerIcon(contact.provider), avatars.read(contact.key), onDark, iconSize = 30)
-
-    private fun avatarMark(symbol: Int, photo: Bitmap?, onDark: Boolean = false, iconSize: Int = 24): View {
-        if (photo == null) {
-            return FrameLayout(this).apply {
-                background = box(if (onDark) INK else SURFACE, if (onDark) PAPER else DIVIDER, 1, 10)
-                addView(icon(symbol, if (onDark) PAPER else INK),
-                    FrameLayout.LayoutParams(dp(iconSize), dp(iconSize), Gravity.CENTER))
-            }
+    private fun dashboardAvatar(contact: Contact, onDark: Boolean = false): View {
+        val tile = defaultAvatar(providerIcon(contact.provider), onDark, if (onDark) 30 else 24)
+        if (contact.provider != Provider.BOT) return tile
+        val picture = photoView().apply { visibility = View.GONE }
+        tile.addView(picture, FrameLayout.LayoutParams(MATCH, MATCH))
+        val target = AvatarThumbnails.Target(contact.key) { photo ->
+            picture.setImageBitmap(photo)
+            picture.visibility = if (photo == null) View.GONE else View.VISIBLE
         }
-        return ImageView(this).apply {
+        if (onDark) recentAvatar = tile to target else cardAvatars[tile] = target
+        return tile
+    }
+
+    private fun queueThumbnails() {
+        if (resumed && !showingSettings && !timer.hasCallbacks(refreshThumbnails)) {
+            timer.postDelayed(refreshThumbnails, 48L)
+        }
+    }
+
+    private fun updateThumbnails() {
+        timer.removeCallbacks(refreshThumbnails)
+        if (!resumed || showingSettings || scroll?.parent != page) return
+        val visible = linkedSetOf<AvatarThumbnails.Target>()
+        recentAvatar?.let { (view, target) ->
+            if (view.getGlobalVisibleRect(avatarBounds)) visible.add(target)
+        }
+        for ((view, target) in cardAvatars) {
+            if (view.getGlobalVisibleRect(avatarBounds)) visible.add(target)
+        }
+        thumbnails.show(visible)
+    }
+
+    private fun hideThumbnails() {
+        timer.removeCallbacks(refreshThumbnails)
+        thumbnails.show(emptySet())
+    }
+
+    private fun defaultAvatar(symbol: Int, onDark: Boolean = false, iconSize: Int = 24): FrameLayout =
+        FrameLayout(this).apply {
+            background = box(if (onDark) INK else SURFACE, if (onDark) PAPER else DIVIDER, 1, 10)
+            addView(icon(symbol, if (onDark) PAPER else INK),
+                FrameLayout.LayoutParams(dp(iconSize), dp(iconSize), Gravity.CENTER))
+        }
+
+    private fun photoView(): ImageView =
+        ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = box(PAPER, INK, 1, 7)
             clipToOutline = true
-            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+            colorFilter = grayscale
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setImageBitmap(photo)
         }
-    }
 
     @Suppress("DEPRECATION") // Framework picker result avoids an extra library on Android 10.
     private fun pickAvatar(contact: Contact) {
@@ -767,6 +872,7 @@ class MainActivity : Activity() {
                 avatarImporting = false
                 if (!isDestroyed) {
                     if (saved) {
+                        thumbnails.invalidate(key)
                         store.contacts().firstOrNull { it.key == key }?.let(shortcuts::update)
                         render()
                     } else {
@@ -796,6 +902,7 @@ class MainActivity : Activity() {
                         if (avatarImporting) return@setPositiveButton
                         store.saveBot(null, existing.key)
                         avatars.remove(existing.key)
+                        thumbnails.invalidate(existing.key)
                         shortcuts.disable(existing)
                         render()
                     }.show()

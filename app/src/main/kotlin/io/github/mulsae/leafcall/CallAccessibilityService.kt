@@ -224,7 +224,7 @@ class CallAccessibilityService : AccessibilityService() {
         attempt: CallAttempt? = null,
     ): Boolean {
         if (terms.isEmpty()) return false
-        return Scan(terms, appId, findButton = true).use { scan ->
+        return Scan(terms, appId, findButton = true, unique = true).use { scan ->
             scan.visit(root)
             if (attempt != null) {
                 attempt.buttonCount = scan.count
@@ -239,6 +239,7 @@ class CallAccessibilityService : AccessibilityService() {
         private val terms: Set<String>,
         private val appId: String,
         private val findButton: Boolean,
+        private val unique: Boolean = false,
     ) : AutoCloseable {
         var complete = true
             private set
@@ -257,9 +258,9 @@ class CallAccessibilityService : AccessibilityService() {
                 node.packageName?.toString() == appId && (!findButton || (node.isEnabled && node.isClickable))
             if (eligible && (matches(node.text) || matches(node.contentDescription) || matches(node.viewIdResourceName))) {
                 count++
-                if (findButton && count == 1) match = AccessibilityNodeInfo.obtain(node)
+                if (unique && count == 1) match = AccessibilityNodeInfo.obtain(node)
             }
-            val limit = if (findButton) 2 else 1
+            val limit = if (unique) 2 else 1
             for (index in 0 until node.childCount) {
                 if (!complete || count >= limit) break
                 val child = node.getChild(index) ?: continue
