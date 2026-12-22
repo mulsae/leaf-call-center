@@ -10,6 +10,7 @@ internal data class Contact(
     val name: String,
     val botId: String = "",
     val anchor: String = "",
+    val favorite: Boolean = false,
 ) {
     enum class Provider(
         val appId: String,

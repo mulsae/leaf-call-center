@@ -2,6 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <resources>
     <string name="app_name">봇다이얼</string>
+    <string name="call_notifications_name">봇다이얼 통화 종료 감지</string>
     <string name="service_name">봇다이얼 통화 버튼</string>
     <string name="share_bot_label">봇다이얼에 Grok Bot 추가</string>
     <string name="service_description">통화 또는 끊기를 직접 누른 뒤 지정한 공식 앱에서 일치하는 버튼을 누릅니다. 이 앱은 인터넷 권한이 없으며 화면 내용과 음성을 저장하지 않습니다.</string>

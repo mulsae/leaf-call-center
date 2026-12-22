@@ -2,10 +2,12 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.mulsae.leafcall"
-    android:versionCode="9"
-    android:versionName="0.6.3">
+    android:versionCode="10"
+    android:versionName="0.7.0">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <queries>
         <package android:name="ai.x.grok.bot" />
@@ -41,6 +43,14 @@
             </intent-filter>
             <meta-data android:name="android.accessibilityservice"
                 android:resource="@xml/call_accessibility" />
+        </service>
+        <service android:name=".GrokCallNotifications"
+            android:exported="false"
+            android:label="@string/call_notifications_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
         </service>
     </application>
 </manifest>

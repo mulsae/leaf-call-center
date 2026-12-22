@@ -34,7 +34,7 @@ internal class ContactStore(context: Context) {
                 val name = row.optString("name")
                 val id = row.optString("id")
                 if (key.isNotEmpty() && name.isNotEmpty() && id.isNotEmpty()) {
-                    add(Contact(key, Contact.Provider.BOT, name, id, row.optString("anchor")))
+                    add(Contact(key, Contact.Provider.BOT, name, id, row.optString("anchor"), row.optBoolean("favorite")))
                 }
             }
         } catch (_: JSONException) {
@@ -48,19 +48,43 @@ internal class ContactStore(context: Context) {
     }
 
     fun saveBot(replacement: Contact?, key: String) {
-        val bots = contacts().filter { it.botId.isNotEmpty() }.toMutableList()
+        val bots = bots().toMutableList()
         val index = bots.indexOfFirst { it.key == key }
         if (index >= 0) {
             if (replacement == null) bots.removeAt(index) else bots[index] = replacement
         } else if (replacement != null) {
             bots.add(replacement)
         }
-        val saved = JSONArray()
-        for (bot in bots) {
-            saved.put(JSONObject().put("key", bot.key).put("name", bot.name)
-                .put("id", bot.botId).put("anchor", bot.anchor))
+        prefs.edit().putString("bots", encodeBots(bots).toString()).apply()
+    }
+
+    fun bots(): List<Contact> = contacts().filter { it.botId.isNotEmpty() }
+
+    fun moveBot(key: String, direction: Int) {
+        val ordered = bots().toMutableList()
+        val index = ordered.indexOfFirst { it.key == key }
+        val selected = ordered.getOrNull(index) ?: return
+        val group = ordered.indices.filter { ordered[it].favorite == selected.favorite }
+        val other = group.getOrNull(group.indexOf(index) + direction) ?: return
+        ordered[index] = ordered[other]
+        ordered[other] = selected
+        prefs.edit().putString("bots", encodeBots(ordered).toString()).apply()
+    }
+
+    fun backupRules(): JSONObject = JSONObject().apply {
+        for ((key, limit) in backupRuleLimits) {
+            prefs.getString(key, null)?.let { put(key, it.take(limit)) }
         }
-        prefs.edit().putString("bots", saved.toString()).apply()
+    }
+
+    fun restore(bots: List<Contact>, rules: JSONObject, autoReturn: Boolean): Boolean {
+        val edit = prefs.edit().putString("bots", encodeBots(bots).toString())
+            .putBoolean("BOT.return", autoReturn)
+        for ((key, limit) in backupRuleLimits) {
+            edit.remove(key)
+            (rules.opt(key) as? String)?.let { edit.putString(key, it.take(limit)) }
+        }
+        return edit.commit()
     }
 
     fun recent(): Contact? {
@@ -88,4 +112,22 @@ internal class ContactStore(context: Context) {
     }
 
     private fun ruleKey(provider: Contact.Provider, field: String) = "${provider.name}.$field"
+
+    companion object {
+        private val backupRuleLimits = buildMap {
+            for (provider in Contact.Provider.entries) {
+                for ((field, size) in mapOf("start" to 400, "end" to 400, "nav" to 120, "anchor" to 120)) {
+                    put("${provider.name}.$field", size)
+                }
+            }
+            put("BOT.connected", 400)
+        }
+
+        fun encodeBots(bots: List<Contact>): JSONArray = JSONArray().apply {
+            for (bot in bots) {
+                put(JSONObject().put("key", bot.key).put("name", bot.name)
+                    .put("id", bot.botId).put("anchor", bot.anchor).put("favorite", bot.favorite))
+            }
+        }
+    }
 }

@@ -11,6 +11,7 @@ internal object GrokCallStatus {
         val phase: Phase,
         val startedAt: Long? = null,
         val stoppedAt: Long? = null,
+        val requestedAt: Long = System.currentTimeMillis(),
     ) {
         fun elapsedSeconds(): Long? = startedAt?.let {
             ((stoppedAt ?: SystemClock.elapsedRealtime()) - it).coerceAtLeast(0) / 1_000
@@ -23,6 +24,7 @@ internal object GrokCallStatus {
         private set(value) {
             if (field == value) return
             field = value
+            GrokCallNotifications.statusChanged(value)
             onChanged?.invoke()
         }
 
@@ -33,7 +35,7 @@ internal object GrokCallStatus {
     fun connected(key: String) {
         val current = call?.takeIf { it.key == key } ?: return
         if (current.phase != Phase.ENDED) {
-            call = Call(key, Phase.CONNECTED, current.startedAt ?: SystemClock.elapsedRealtime())
+            call = current.copy(phase = Phase.CONNECTED, startedAt = current.startedAt ?: SystemClock.elapsedRealtime(), stoppedAt = null)
         }
     }
 
@@ -46,7 +48,8 @@ internal object GrokCallStatus {
 
     fun ended(key: String) {
         val current = call?.takeIf { it.key == key }
-        call = Call(key, Phase.ENDED, current?.startedAt, SystemClock.elapsedRealtime())
+        call = current?.copy(phase = Phase.ENDED, stoppedAt = SystemClock.elapsedRealtime())
+            ?: Call(key, Phase.ENDED, stoppedAt = SystemClock.elapsedRealtime())
     }
 }
 
